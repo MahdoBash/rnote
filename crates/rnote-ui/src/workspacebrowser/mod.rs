@@ -19,7 +19,6 @@ use gtk4::{
     subclass::prelude::*,
 };
 use std::path::PathBuf;
-use tracing::warn;
 
 mod imp {
     use super::*;
@@ -30,6 +29,7 @@ mod imp {
         pub(crate) action_group: gio::SimpleActionGroup,
         pub(crate) dir_list: DirectoryList,
         pub(crate) list_selection_model: SingleSelection,
+        pub(super) parent_folders: std::cell::RefCell<std::collections::HashMap<String, gio::File>>,
 
         #[template_child]
         pub(crate) grid: TemplateChild<Grid>,
@@ -62,6 +62,7 @@ mod imp {
                 action_group: gio::SimpleActionGroup::new(),
                 dir_list,
                 list_selection_model: SingleSelection::default(),
+                parent_folders: Default::default(),
 
                 grid: TemplateChild::<Grid>::default(),
                 dir_box: TemplateChild::<gtk4::Box>::default(),
@@ -201,26 +202,27 @@ impl RnWorkspaceBrowser {
             .add_action(&workspaceactions::open_folder(self, appwindow));
     }
 
+    fn parent_folder(&self, file: &gio::File) -> Option<gio::File> {
+        if !file.is_native() {
+            return self.imp().parent_folders.borrow().get(file.uri().as_str()).cloned();
+        }
+        // Windows canonicalization would convert this into an extended-length path.
+        if cfg!(target_os = "windows") {
+            return file.parent();
+        }
+        let path = file.path()?.canonicalize().ok()?;
+        path.parent().map(gio::File::for_path)
+    }
+
     fn setup_dir_controls(&self, _appwindow: &RnAppWindow) {
-        self.imp().dir_controls_dir_up_button.connect_clicked(clone!(#[weak(rename_to=workspacebrowser)] self , move |_| {
-            if let Some(mut dir) = workspacebrowser.workspacesbar().selected_workspacelistentry().map(|e| PathBuf::from(e.dir())) {
-                // don't canonicalize on windows, because that would convert the path to one with extended length syntax
-                if !cfg!(target_os = "windows") {
-                    dir = match dir.canonicalize() {
-                        Ok(dir) => dir,
-                        Err(e) => {
-                            warn!("Could not canonicalize dir {dir:?} from workspacelistentry, Err: {e:?}");
-                            return;
-                        }
-                    };
-                }
-                if let Some(parent) = dir.parent().map(|p| p.to_path_buf()) {
-                    workspacebrowser.workspacesbar().set_selected_workspace_file(&gio::File::for_path(parent));
-                } else {
-                    warn!("Can't move directory up from dir {dir:?} from workspacelistentry, has no parent.");
+        self.imp().dir_controls_dir_up_button.connect_clicked(clone!(
+            #[weak(rename_to = browser)] self,
+            move |_| {
+                if let Some(parent) = browser.dir_list_file().and_then(|f| browser.parent_folder(&f)) {
+                    browser.workspacesbar().set_selected_workspace_file(&parent);
                 }
             }
-        }));
+        ));
     }
 
     fn setup_files_list(&self, appwindow: &RnAppWindow) {
@@ -321,13 +323,20 @@ impl RnWorkspaceBrowser {
                     .downcast::<gio::FileInfo>()
                     .unwrap();
                 if let Some(input_file) = file_info.attribute_object("standard::file") {
+                    let input_file = input_file.downcast::<gio::File>().unwrap();
+                    if file_info.file_type() == gio::FileType::Directory && !input_file.is_native() {
+                        let browser = appwindow.sidebar().workspacebrowser();
+                        if let Some(parent) = browser.dir_list_file() {
+                            browser.imp().parent_folders.borrow_mut().insert(input_file.uri().to_string(), parent);
+                        }
+                    }
                     glib::spawn_future_local(clone!(
                         #[weak]
                         appwindow,
                         async move {
                             appwindow
                                 .open_file_w_dialogs(
-                                    input_file.downcast::<gio::File>().unwrap(),
+                                    input_file,
                                     None,
                                     true,
                                 )
@@ -352,7 +361,7 @@ impl RnWorkspaceBrowser {
                 workspacebrowser
                     .imp()
                     .dir_controls_dir_up_button
-                    .set_sensitive(dir_list.file().and_then(|f| f.parent()).is_some());
+                    .set_sensitive(dir_list.file().and_then(|f| workspacebrowser.parent_folder(&f)).is_some());
             }
         ));
     }

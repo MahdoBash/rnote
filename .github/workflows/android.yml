@@ -46,7 +46,7 @@ jobs:
         id: runtime
         with:
           path: .android-sdk-${{ matrix.arch }}
-          key: rnote-android-gtk-${{ matrix.arch }}-${{ hashFiles('packaging/android/build-runtime.sh', 'packaging/android/meson.build', 'packaging/android/app.xml.in', 'packaging/android/entry.c', 'packaging/android/chooser-name.patch', 'packaging/android/launcher.xml', 'crates/rnote-ui/data/icons/scalable/apps/rnote.svg') }}
+          key: rnote-android-gtk-${{ matrix.arch }}-${{ hashFiles('packaging/android/build-runtime.sh', 'packaging/android/meson.build', 'packaging/android/app.xml.in', 'packaging/android/entry.c', 'packaging/android/*.patch', 'packaging/android/launcher.xml', 'crates/rnote-ui/data/icons/scalable/apps/rnote.svg') }}
       - name: Build the GTK and Adwaita Android runtime
         if: steps.runtime.outputs.cache-hit != 'true'
         run: bash packaging/android/build-runtime.sh "${{ matrix.arch }}"

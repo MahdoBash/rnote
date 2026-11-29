@@ -2,7 +2,7 @@
 use crate::RnAppWindow;
 use crate::workspacebrowser::RnFileRow;
 use gettextrs::gettext;
-use gtk4::prelude::FileExt;
+use gtk4::prelude::*;
 use gtk4::{gio, glib, glib::clone};
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -37,35 +37,28 @@ pub(crate) fn duplicate(filerow: &RnFileRow, appwindow: &RnAppWindow) -> gio::Si
 
     action.connect_activate(clone!(#[weak] filerow, #[weak] appwindow , move |_, _| {
         glib::spawn_future_local(clone!(#[weak] filerow, #[weak] appwindow , async move {
-            let Some(current_path) = filerow.current_file().and_then(|f| f.path()) else {
+            let Some(file) = filerow.current_file() else {
                 appwindow.overlays().dispatch_toast_error(&gettext("Can't duplicate an unsaved document"));
-                debug!("Could not duplicate file, current file is None.");
                 return;
             };
-
-            let mut success = true;
             appwindow.overlays().progressbar_start_pulsing();
-
-            if current_path.is_file() {
-                if let Err(e) = duplicate_file(&current_path).await {
-                    appwindow.overlays().dispatch_toast_error(&gettext("Duplicating the file failed"));
-                    debug!("Duplicating file for path `{current_path:?}` failed, Err: {e:?}");
-                    success = false;
-                }
-            } else if current_path.is_dir() {
-                if let Err(e) = duplicate_dir(&current_path).await {
-                    appwindow.overlays().dispatch_toast_error(&gettext("Duplicating the directory failed"));
-                    debug!("Duplicating directory for path `{current_path:?}` failed, Err: {e:?}");
-                    success = false;
+            let result = if file.is_native() {
+                match file.path() {
+                    Some(path) if path.is_dir() => duplicate_dir(path).await,
+                    Some(path) if path.is_file() => duplicate_file(path).await,
+                    _ => Err(anyhow::anyhow!("Missing workspace file")),
                 }
             } else {
-                success = false;
-            }
-
-            if success {
-                appwindow.overlays().progressbar_finish();
-            } else {
+                let parent = appwindow.sidebar().workspacebrowser().dir_list_file();
+                blocking::unblock(move || duplicate_document(file, parent)).await
+            };
+            if let Err(err) = result {
+                debug!("Duplicating workspace item failed: {err}");
+                appwindow.overlays().dispatch_toast_error(&gettext("Duplicating the file failed"));
                 appwindow.overlays().progressbar_abort();
+            } else {
+                appwindow.sidebar().workspacebrowser().refresh_dir_list_selected_workspace();
+                appwindow.overlays().progressbar_finish();
             }
         }));
     }));
@@ -89,6 +82,55 @@ async fn duplicate_dir(source: impl AsRef<Path>) -> anyhow::Result<()> {
             ..Default::default()
         },
     )?;
+    Ok(())
+}
+
+// Document providers grant access to a tree, without a filesystem path.
+fn duplicate_document(source: gio::File, parent: Option<gio::File>) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let parent = parent.context("Missing workspace directory")?;
+    let name = remove_dup_suffix(source.basename().context("Missing document name")?);
+    let stem = name.file_stem().context("Missing document name")?;
+    for n in 1..=i32::MAX {
+        let name = generate_duplicate_filename(stem, name.extension(), n);
+        let target = parent.child_for_display_name(&name.to_string_lossy())?;
+        if target.query_exists(gio::Cancellable::NONE) {
+            continue;
+        }
+        let mut created = Vec::new();
+        let result = copy_document(&source, &target, &mut created);
+        if result.is_err() {
+            for item in created.into_iter().rev() {
+                let _ = item.delete(gio::Cancellable::NONE);
+            }
+        }
+        return result;
+    }
+    anyhow::bail!("No available duplicate file name")
+}
+
+fn copy_document(source: &gio::File, target: &gio::File, created: &mut Vec<gio::File>) -> anyhow::Result<()> {
+    let flags = gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS;
+    let cancel = gio::Cancellable::NONE;
+    match source.query_file_type(flags, cancel) {
+        gio::FileType::Regular => {
+            let input = source.read(cancel)?;
+            let output = target.create(gio::FileCreateFlags::NONE, cancel)?;
+            created.push(target.clone());
+            output.splice(&input, gio::OutputStreamSpliceFlags::CLOSE_SOURCE | gio::OutputStreamSpliceFlags::CLOSE_TARGET, cancel)?;
+        }
+        gio::FileType::Directory => {
+            target.make_directory(cancel)?;
+            created.push(target.clone());
+            let children = source.enumerate_children("standard::name,standard::type", flags, cancel)?;
+            while let Some(info) = children.next_file(cancel)? {
+                let child = children.child(&info);
+                let dest = target.child_for_display_name(&info.name().to_string_lossy())?;
+                copy_document(&child, &dest, created)?;
+            }
+        }
+        kind => anyhow::bail!("Cannot duplicate this kind of file: {kind:?}"),
+    }
     Ok(())
 }
 

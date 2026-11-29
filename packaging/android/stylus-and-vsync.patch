@@ -1,0 +1,145 @@
+--- a/gdk/android/gdkandroidseat.c
++++ b/gdk/android/gdkandroidseat.c
+@@ -252,6 +252,8 @@
+   gfloat max = (*env)->CallFloatMethod (env,
+                                         axis,
+                                         gdk_android_get_java_cache ()->a_motion_range.get_max);
++  if (!(max > min))
++    return FALSE;
+   gfloat value = AMotionEvent_getAxisValue (event, mask, pointer_index);
+
+   // $v_\text{new}=from+\frac{(v-min)*(to-from)}{max-min}$
+@@ -265,6 +267,8 @@
+   gdouble axes[GDK_AXIS_LAST] = { 0 };
+   axes[0] = AMotionEvent_getX (event, pointer_index);
+   axes[1] = AMotionEvent_getY (event, pointer_index);
++  /* Some Android pens report pressure without declaring a MotionRange. */
++  axes[GDK_AXIS_PRESSURE] = CLAMP (AMotionEvent_getPressure (event, pointer_index), 0., 1.);
+
+   JNIEnv *env = gdk_android_get_env ();
+   (*env)->PushLocalFrame (env, 1);
+@@ -278,8 +282,7 @@
+       // _gdk_device_add_axis. As the _gdk_device_* family of functions is not
+       // used, ensure they are kept in sync manually.
+
+-      if (!gdk_android_seat_normalize_range (env, device, event, pointer_index, AMOTION_EVENT_AXIS_PRESSURE, 0.f, 1.f, &axes[GDK_AXIS_PRESSURE]))
+-        axes[GDK_AXIS_PRESSURE] = 0.;
++      gdk_android_seat_normalize_range (env, device, event, pointer_index, AMOTION_EVENT_AXIS_PRESSURE, 0.f, 1.f, &axes[GDK_AXIS_PRESSURE]);
+       if (!gdk_android_seat_normalize_range (env, device, event, pointer_index, AMOTION_EVENT_AXIS_DISTANCE, 0.f, 1.f, &axes[GDK_AXIS_DISTANCE]))
+         axes[GDK_AXIS_DISTANCE] = 0.;
+
+--- a/gdk/android/gdkandroidchoreographersource-private.h
++++ b/gdk/android/gdkandroidchoreographersource-private.h
+@@ -40,6 +40,8 @@
+  *
+  * Returns: (transfer full): a floating #GSource reference.
+  */
++void     gdk_android_choreographer_init_ui_thread (void);
++
+ GSource *gdk_android_choreographer_source_new     (GMainContext *context);
+
+ void     gdk_android_choreographer_source_pause   (GdkAndroidChoreographerSource *source);
+--- a/gdk/android/gdkandroidruntime.c
++++ b/gdk/android/gdkandroidruntime.c
+@@ -22,6 +22,7 @@
+
+ #include <gdk/android/gdkandroid.h>
+ #include <gdk/android/gdkandroidinit-private.h>
++#include <gdk/android/gdkandroidchoreographersource-private.h>
+ #include <gdk/android/gdkandroidutils-private.h>
+
+ #include <android/log.h>
+@@ -247,6 +248,7 @@
+                        "GTK Runtime",
+                        "Starting GTK Android runtime");
+
++  gdk_android_choreographer_init_ui_thread ();
+   g_set_print_handler (gdk_android_runtime_print_handler);
+   g_set_printerr_handler (gdk_android_runtime_printerr_handler);
+   g_log_set_default_handler (gdk_android_runtime_log_handler, NULL);
+--- a/gdk/android/gdkandroidchoreographersource.c
++++ b/gdk/android/gdkandroidchoreographersource.c
+@@ -53,6 +53,7 @@
+ {
+   GSource       source;
+
++  gint          frame_scheduled;
+   gint          needs_dispatch;    /* atomic; set on UI thread, cleared on GTK thread */
+   gint          paused;            /* atomic; read on UI thread, written on GTK thread */
+   uint64_t      presentation_time; /* ns, CLOCK_MONOTONIC; naturally atomic on 64-bit */
+@@ -61,23 +62,41 @@
+   GMainContext *context;
+ };
+
++/* The JVM main looper owns vsync. The GTK thread runs a GLib event loop. */
++static AChoreographer *ui_choreographer;
++
++void
++gdk_android_choreographer_init_ui_thread (void)
++{
++  ui_choreographer = AChoreographer_getInstance ();
++}
++
++static void gdk_android_choreographer_schedule (GdkAndroidChoreographerSource *self);
++
+ static void
+-gdk_android_choreographer_source_on_frame (int64_t frame_time_nanos,
+-                                           void *data)
++gdk_android_choreographer_source_on_frame (int64_t frame_time_nanos, void *data)
+ {
+   GdkAndroidChoreographerSource *self = data;
+-
+-  if (!self || g_atomic_int_get (&self->paused))
+-    return;
+-
+-  self->presentation_time = frame_time_nanos;
+-
+-  if (g_atomic_int_compare_and_exchange (&self->needs_dispatch, FALSE, TRUE))
+-    g_main_context_wakeup (self->context);
+-
+-  AChoreographer_postFrameCallback64 (self->choreographer,
+-                                      gdk_android_choreographer_source_on_frame,
+-                                      self);
++  GSource *source = (GSource *) self;
++
++  g_atomic_int_set (&self->frame_scheduled, FALSE);
++  if (!g_source_is_destroyed (source) && !g_atomic_int_get (&self->paused))
++    {
++      self->presentation_time = frame_time_nanos;
++      if (g_atomic_int_compare_and_exchange (&self->needs_dispatch, FALSE, TRUE))
++        g_main_context_wakeup (self->context);
++      gdk_android_choreographer_schedule (self);
++    }
++  g_source_unref (source);
++}
++
++static void
++gdk_android_choreographer_schedule (GdkAndroidChoreographerSource *self)
++{
++  if (g_atomic_int_compare_and_exchange (&self->frame_scheduled, FALSE, TRUE))
++    AChoreographer_postFrameCallback64 (self->choreographer,
++                                        gdk_android_choreographer_source_on_frame,
++                                        g_source_ref ((GSource *) self));
+ }
+
+ static gboolean
+@@ -144,7 +163,7 @@
+   self->context = context;
+   g_atomic_int_set (&self->paused, TRUE);
+
+-  self->choreographer = AChoreographer_getInstance ();
++  self->choreographer = ui_choreographer;
+   if (self->choreographer == NULL)
+     {
+       g_warning ("GdkAndroidChoreographerSource: AChoreographer_getInstance() failed");
+@@ -178,9 +197,7 @@
+
+   g_atomic_int_set (&self->paused, FALSE);
+
+-  AChoreographer_postFrameCallback64 (self->choreographer,
+-                                      gdk_android_choreographer_source_on_frame,
+-                                      self);
++  gdk_android_choreographer_schedule (self);
+ }
+
+ gint64

@@ -65,17 +65,23 @@ def read_notebook(remote, count):
 
 
 stroke(650)
-ink_screen = results / "first-stroke.png"
-ink_screen.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
-with Image.open(ink_screen) as image:
-    pixels = list(image.convert("RGB").crop((410, 640, 875, 755)).getdata())
-    assert (255, 105, 180) not in pixels, "The renderer displayed its unsupported-transform placeholder"
-    assert sum(max(rgb) < 120 for rgb in pixels) > 30, "The black brush stroke was not visible"
+def check_ink(name, bounds):
+    image_path = results / name
+    image_path.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    with Image.open(image_path) as image:
+        colors = image.convert("RGB").crop(bounds).getcolors(1_000_000)
+        dark = sum(n for n, rgb in colors if max(rgb) < 120)
+        placeholder = sum(n for n, rgb in colors if rgb == (255, 105, 180))
+        print(f"{name}: {dark} ink pixels, {placeholder} unsupported-transform pixels", flush=True)
+        return dark > 30 and placeholder == 0
+
+first_visible = check_ink("first-stroke.png", (410, 640, 875, 755))
 # The tablet header's Save button. Exercise the normal touch path, then use
 # hardware keyboard shortcuts to reopen and save after the restart.
 adb("shell", "input", "tap", "1147", "64")
 field = picker_node(lambda n: n["class"] == "android.widget.EditText")
 tap(field)
+print("Opened Android's save picker", flush=True)
 key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
 adb("shell", "input", "text", filename)
 tap(picker_node(lambda n: n["text"].upper() == "SAVE" and n["enabled"] == "true"))
@@ -92,6 +98,7 @@ if not remote:
     raise RuntimeError("Could not find the note written by DocumentsUI")
 first = read_notebook(remote, 1)
 (results / "first-save.rnote").write_bytes(first)
+print("Verified one saved brush stroke in " + remote, flush=True)
 
 adb("shell", "am", "force-stop", package)
 adb("shell", "am", "start", "-W", "-n", package + "/org.gtk.android.ToplevelActivity")
@@ -103,5 +110,6 @@ stroke(920)
 key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
 second = read_notebook(remote, 2)
 (results / "reopened-and-edited.rnote").write_bytes(second)
-(results / "reopened-and-edited.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+second_visible = check_ink("reopened-and-edited.png", (410, 910, 875, 1035))
+assert first_visible and second_visible, "The persisted strokes should also be visible on the canvas"
 print("PASS: A stylus stroke survived saving, process restart, reopening through DocumentsUI, editing and resaving.")

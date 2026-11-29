@@ -9,7 +9,7 @@ pub(crate) use input::reject_pointer_input;
 
 // Imports
 use crate::boxed::WidgetFlagsBoxed;
-use crate::{RnAppWindow, config, env};
+use crate::{RnAppWindow, env};
 use chrono::prelude::*;
 use futures::StreamExt;
 use gettextrs::gettext;
@@ -44,7 +44,7 @@ fn brush_cursor(name: &str) -> gdk::Cursor {
     });
     #[cfg(not(target_os = "android"))]
     let texture = {
-        let path = format!("{}icons/scalable/actions/{name}.svg", config::APP_IDPATH);
+        let path = format!("{}icons/scalable/actions/{name}.svg", crate::config::APP_IDPATH);
         gio::resources_lookup_data(&path, gio::ResourceLookupFlags::NONE).ok()
             .and_then(|bytes| gdk::Texture::from_bytes(&bytes).ok())
     };

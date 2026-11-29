@@ -29,8 +29,8 @@ activity="$project/app/src/main/java/org/gtk/android/ToplevelActivity.java"
 # Hardware keyboard events are delivered to the focused Android View. GTK
 # creates this surface after the Activity has already chosen its initial focus.
 sed -i '/this.view.requestLayout();/i\            this.view.toplevel.requestFocus();' "$activity"
-# Retain only folder-tree grants returned by the system chooser.
-sed -i '/protected void onActivityResult(int requestCode, int resultCode, Intent data) {/a\        if (resultCode == RESULT_OK) com.github.flxzt.rnote.RnoteApplication.persistWorkspaceGrant(this, data);' "$activity"
+# Keep the access that Android offered for the chosen notebook or workspace.
+sed -i '/protected void onActivityResult(int requestCode, int resultCode, Intent data) {/a\        if (resultCode == RESULT_OK) com.github.flxzt.rnote.RnoteApplication.persistDocumentGrant(this, data);' "$activity"
 sed -i 's/android:name="org.gtk.android.RuntimeApplication"/android:name="com.github.flxzt.rnote.RnoteApplication"/' "$project/app/src/main/AndroidManifest.xml"
 manifest="$project/app/src/main/AndroidManifest.xml"
 sed -i '/<\/application>/i\    <provider android:name="com.github.flxzt.rnote.NotebooksProvider" android:authorities="com.github.flxzt.rnote.notebooks" android:permission="android.permission.MANAGE_DOCUMENTS" android:grantUriPermissions="true" android:exported="true"><intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent-filter></provider>' "$manifest"

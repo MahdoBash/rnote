@@ -313,7 +313,7 @@ impl RnWorkspacesBar {
             self,
             move |_| {
                 if let Some(entry) = workspacesbar.selected_workspacelistentry() {
-                    let dir = entry.dir();
+                    let dir = crate::utils::file_label(&entry.file());
                     let name = entry.name();
                     appwindow
                         .sidebar()
