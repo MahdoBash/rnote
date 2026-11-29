@@ -18,4 +18,17 @@ adb logcat -d -s 'Rnote:I' | grep 'Notebook window mapped'
 adb shell pidof "$package"
 adb exec-out screencap -p > "$results/notebook.png"
 
+# Run the same feature algorithms the installed Android app uses on the
+# emulator's CPU. These small binaries have no GTK or display dependency.
+rust_target=x86_64-linux-android
+linker="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/${rust_target}31-clang"
+for src in build-aux/page-indicator-tests.rs build-aux/touch-coast-tests.rs \
+    crates/rnote-ui/src/canvaswrapper/rotationsnap.rs crates/rnote-engine/src/pens/brush/recognize.rs; do
+  name=$(basename "$src" .rs)
+  rustc --edition 2024 --test --target "$rust_target" -C "linker=$linker" "$src" -o "$RUNNER_TEMP/$name"
+  adb push "$RUNNER_TEMP/$name" "/data/local/tmp/$name"
+  adb shell chmod 755 "/data/local/tmp/$name"
+  adb shell "/data/local/tmp/$name" | tee "$results/$name.txt"
+done
+
 python3 packaging/android/test-notebook.py
