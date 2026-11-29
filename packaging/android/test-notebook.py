@@ -24,15 +24,28 @@ def key(*keys):
 
 
 def picker_node(predicate):
-    for _ in range(10):
-        adb("shell", "uiautomator", "dump", "/sdcard/rnote-ui.xml")
-        doc = adb("exec-out", "cat", "/sdcard/rnote-ui.xml")
+    path = "/sdcard/rnote-ui.xml"
+    deadline = time.monotonic() + 45
+    labels = []
+    while time.monotonic() < deadline:
+        # DocumentsUI can have no accessibility root while it takes focus
+        # from Rnote or the IME. Never reuse a dump from a previous window.
+        adb("shell", "rm", "-f", path)
+        try:
+            adb("shell", "uiautomator", "dump", path)
+            doc = adb("exec-out", "cat", path)
+            root = ET.fromstring(doc)
+        except (ET.ParseError, subprocess.CalledProcessError):
+            time.sleep(0.4)
+            continue
         (results / "document-picker.xml").write_text(doc)
-        for node in ET.fromstring(doc).iter("node"):
+        nodes = list(root.iter("node"))
+        labels = [n.get("text") or n.get("content-desc") for n in nodes]
+        for node in nodes:
             if predicate(node.attrib):
                 return node.attrib
-        time.sleep(0.5)
-    raise RuntimeError("Android document picker control did not appear")
+        time.sleep(0.4)
+    raise RuntimeError(f"Android document picker control did not appear. Visible labels: {list(filter(None, labels))}")
 
 
 def tap(node):
@@ -88,7 +101,8 @@ adb("shell", "input", "text", filename)
 tap(picker_node(lambda n: n["text"].upper() == "SAVE" and n["enabled"] == "true"))
 remote = ""
 for _ in range(15):
-    found = adb("shell", "for base in /sdcard/Download /sdcard/Documents "
+    found = adb("shell", f"find /sdcard/ -maxdepth 1 -iname {filename}; "
+                "for base in /sdcard/Download /sdcard/Documents "
                 "/sdcard/Android/data/com.github.flxzt.rnote/files/share/Notebooks; do "
                 f'if [ -d "$base" ]; then find "$base" -iname {filename}; fi; done').splitlines()
     remote = next((line.strip() for line in found if line.strip().endswith(filename)), "")
