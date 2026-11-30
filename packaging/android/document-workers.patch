@@ -1,0 +1,47 @@
+--- a/gdk/android/gdkandroidinit.c
++++ b/gdk/android/gdkandroidinit.c
+@@ -779,6 +779,16 @@
+ const GdkAndroidJavaCache *gdk_android_get_java_cache (void);
+
+ static __thread JNIEnv *gdk_android_thread_env = NULL;
++
++static void
++detach_io_worker (gpointer data)
++{
++  JavaVM *vm = data;
++  (*vm)->DetachCurrentThread (vm);
++}
++
++static GPrivate worker_vm = G_PRIVATE_INIT (detach_io_worker);
++
+ JNIEnv *
+ gdk_android_get_env (void)
+ {
+@@ -786,10 +796,14 @@
+     return gdk_android_thread_env;
+   if (G_UNLIKELY (!gdk_android_vm))
+     return NULL;
+-  gint rc = (*gdk_android_vm)->GetEnv (gdk_android_vm, (void **) &gdk_android_thread_env, JNI_VERSION_1_6);
+-  if (G_UNLIKELY (rc != JNI_OK))
+-    g_critical ("Unable to get env for the current thread. Is is attached?");
+-  return gdk_android_thread_env;
++
++  /* GIO performs asynchronous content-provider operations on native threads.
++   * Keep those threads attached across reads/writes and detach at thread exit.
++   * Threads already owned by Java or a scoped GDK guard keep their owner. */
++  GdkAndroidThreadGuard guard = gdk_android_get_thread_env ();
++  if (guard.needs_detach)
++    g_private_set (&worker_vm, gdk_android_vm);
++  return guard.env;
+ }
+
+ GdkAndroidThreadGuard
+@@ -799,7 +813,7 @@
+     return (GdkAndroidThreadGuard) { .env = gdk_android_thread_env,
+                                      .needs_detach = FALSE };
+   GdkAndroidThreadGuard ret;
+-  gint rc = (*gdk_android_vm)->GetEnv (gdk_android_vm, (void **) &gdk_android_thread_env, JNI_VERSION_1_6);
++  gint rc = (*gdk_android_vm)->GetEnv (gdk_android_vm, (void **) &ret.env, JNI_VERSION_1_6);
+   if (rc == JNI_OK)
+     ret.needs_detach = FALSE;
+   else if (rc == JNI_EDETACHED)

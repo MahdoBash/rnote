@@ -26,7 +26,7 @@ perl "$pw" -v prepare --meson "$(command -v meson)" --sdk "$ANDROID_HOME" \
   --android-studio-dir "$ANDROID_HOME" --toolchain "$ANDROID_NDK_HOME" --release rnote.android.xml
 ninja -C ".pixiewood/bin-$arch" subprojects/libadwaita/src/adw-enums.h
 grep -q ADW_TYPE_TAB_VIEW_SHORTCUTS ".pixiewood/bin-$arch/subprojects/libadwaita/src/adw-enums.h"
-git -C subprojects/gtk apply "$repo/packaging/android/chooser-name.patch" "$repo/packaging/android/stylus-and-vsync.patch"
+git -C subprojects/gtk apply "$repo"/packaging/android/*.patch
 perl "$pw" -v generate
 icon_dir=.pixiewood/android/app/src/main/res/drawable-nodpi
 mkdir -p "$icon_dir"
