@@ -274,8 +274,8 @@ toast {
 
 /* Leave room for the full toolbars at phone widths in either handedness. */
 .narrow-notebook .page-indicator {
-  margin-top: 54px;
-  margin-bottom: 54px;
+  margin-top: 70px;
+  margin-bottom: 70px;
 }
 .narrow-notebook colorswatch {
   min-width: 22px;

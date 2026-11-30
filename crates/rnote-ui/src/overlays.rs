@@ -96,6 +96,10 @@ mod imp {
                     bar.set_margin_end(0);
                     bar.set_margin_top(0);
                     bar.set_margin_bottom(0);
+                    // The floating toolbar frame stays in view when its
+                    // contents scroll on a narrow phone.
+                    bar.remove_css_class("overlay_toolbar");
+                    scroll.add_css_class("overlay_toolbar");
                     bar.bind_property("visible", &scroll, "visible").sync_create().build();
                     scroll.set_child(Some(&bar));
                     self.toolbar_overlay.add_overlay(&scroll);

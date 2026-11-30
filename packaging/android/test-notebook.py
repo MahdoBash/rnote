@@ -202,6 +202,78 @@ def snapped_rotation(remote):
     twist(remote, -177, 0)
 
 
+def sidebar_icon(icon):
+    # Match the original Rnote icon; the sidebar centers itself according to
+    # the active tool and the space left by Android's keyboard.
+    source = Path("crates/rnote-ui/data/icons/scalable/actions") / f"{icon}-symbolic.svg"
+    png = subprocess.check_output(["rsvg-convert", "-w", "48", "-h", "48", str(source)])
+    template = Image.open(io.BytesIO(png)).getchannel("A")
+    template = template.crop(template.getbbox())
+    screen = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("L")
+    left, top, right, bottom = (27, 200, 77, 1580)
+    mask = screen.crop((left, top, right, bottom)).point(lambda p: 255 if p < 128 else 0)
+    rows = [y for y, occupied in enumerate(mask.getprojection()[1]) if occupied]
+    groups = []
+    for y in rows:
+        if groups and y - groups[-1][-1] <= 5:
+            groups[-1].append(y)
+        else:
+            groups.append([y])
+    matches = []
+    for group in groups:
+        y = group[0]
+        band = mask.crop((0, y, mask.width, group[-1] + 1))
+        box = band.getbbox()
+        if not box:
+            continue
+        glyph = band.crop(box)
+        if min(glyph.size) < 6 or max(glyph.size) > 36:
+            continue
+        ref = template.resize(glyph.size, Image.Resampling.LANCZOS).point(lambda p: 255 if p >= 128 else 0)
+        intersection = ImageChops.darker(ref, glyph).histogram()[255]
+        union = ImageChops.lighter(ref, glyph).histogram()[255]
+        matches.append((intersection / max(union, 1), left + (box[0] + box[2]) // 2,
+                        top + y + (box[1] + box[3]) // 2))
+    score, x, y = max(matches, default=(0, 0, 0))
+    if score < 0.7:
+        raise AssertionError(f"No visible {icon} control (best match {score:.2f})")
+    adb("shell", "input", "tap", str(x), str(y))
+
+
+def formatted_text(remote):
+    adb("shell", "input", "tap", "545", "1686")
+    time.sleep(0.4)
+    adb("shell", "input", "stylus", "tap", "480", "670")
+    time.sleep(0.5)
+    adb("shell", "input", "text", "AndroidNotebook")
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    time.sleep(0.4)
+    (results / "typewriter.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    for icon in ("text-bold", "text-italic", "text-underline", "text-align-end"):
+        sidebar_icon(icon)
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
+    for _ in range(18):
+        time.sleep(0.3)
+        data = adb("exec-out", "cat", remote, binary=True)
+        try:
+            records = json.loads(gzip.decompress(data))["data"]["engine_snapshot"]["stroke_components"]
+        except (OSError, EOFError, ValueError):
+            continue
+        for record in records:
+            item = (record.get("value") or {}).get("textstroke", {})
+            if item.get("text") != "AndroidNotebook":
+                continue
+            style = item["text_style"]
+            attrs = [r["attribute"] for r in style["ranged_text_attributes"]
+                     if r["range"] == {"start": 0, "end": len(item["text"])}]
+            if (style["alignment"] == "end" and any(a.get("font_weight", 0) >= 600 for a in attrs)
+                    and {"font_style": "italic"} in attrs and {"underline": True} in attrs):
+                (results / "formatted-text.rnote").write_bytes(data)
+                print("PASS: The Typewriter sidebar saved bold, italic, underlined and right-aligned text.", flush=True)
+                return
+    raise AssertionError("The notebook did not contain text with the selected sidebar formatting")
+
+
 def open_lecture():
     # Open an unmodified desktop lecture through Android's document provider.
     # This notebook has continuous vertical pages, which enables the page badge.
@@ -298,18 +370,26 @@ def phone_theme(mode, dark):
         time.sleep(0.4)
         target.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
         with Image.open(target) as image:
-            # Empty header background between the notebook title and controls.
-            band = image.convert("L").crop((330, 98, 390, 135)).resize((1, 1))
-            if image.size == (1080, 2160) and (band.getpixel((0, 0)) < 120) == dark:
+            # The most frequent header color excludes button icons and the title.
+            header = image.convert("L").crop((130, 90, 920, 127)).histogram()
+            background = max(range(256), key=header.__getitem__)
+            if image.size == (1080, 1920) and (background < 120) == dark:
                 assert package in adb("shell", "dumpsys", "activity", "activities").split("topResumedActivity=")[1].splitlines()[0]
                 return
     raise AssertionError(f"Phone header did not follow Android night mode {mode}")
 
 def phone_layout():
-    adb("shell", "wm", "size", "1080x2160")
+    adb("shell", "wm", "size", "1080x1920")
     adb("shell", "wm", "density", "420")
     phone_theme("yes", True)
     phone_theme("no", False)
+    def palette():
+        with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))) as frame:
+            return frame.convert("L").crop((180, 282, 940, 345))
+    before = palette()
+    adb("shell", "input", "touchscreen", "swipe", "930", "318", "300", "318", "300")
+    time.sleep(0.6)
+    assert changed_fraction(before, palette()) > 0.05, "Extra palette colors must be reachable on a phone"
     print("PASS: Rnote stayed open on a phone-sized screen in light and dark modes.", flush=True)
 
 
@@ -328,6 +408,7 @@ remote_note = check("notebook-round-trip", saved_ink)
 if remote_note:
     check("held-rectangle", hold_rectangle, remote_note)
     check("two-finger-rotation", snapped_rotation, remote_note)
+    check("typewriter", formatted_text, remote_note)
 open_lecture()
 check("page-navigation", jump_and_focus)
 check("finger-scrolling", finger_scroll)
