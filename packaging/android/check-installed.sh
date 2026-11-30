@@ -31,4 +31,12 @@ for src in build-aux/page-indicator-tests.rs build-aux/touch-coast-tests.rs \
   adb shell "/data/local/tmp/$name" | tee "$results/$name.txt"
 done
 
+gesture_dir="$RUNNER_TEMP/rnote-gestures"
+platform="$ANDROID_HOME/platforms/android-36/android.jar"
+mkdir -p "$gesture_dir"
+javac --release 8 -classpath "$platform" -d "$gesture_dir" packaging/android/NotebookGestureTest.java
+"$ANDROID_HOME/build-tools/36.0.0/d8" --lib "$platform" --min-api 31 \
+  --output "$gesture_dir/gestures.jar" "$gesture_dir/NotebookGestureTest.class"
+adb push "$gesture_dir/gestures.jar" /data/local/tmp/rnote-gestures.jar
+adb shell chmod 444 /data/local/tmp/rnote-gestures.jar
 python3 packaging/android/test-notebook.py

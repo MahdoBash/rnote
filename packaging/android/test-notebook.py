@@ -2,6 +2,7 @@
 import gzip
 import io
 import json
+import math
 import re
 import subprocess
 import time
@@ -174,6 +175,33 @@ def hold_rectangle(remote):
     print("PASS: Holding a freehand rectangle saved a closed four-sided shape.", flush=True)
 
 
+def twist(remote, degrees, expected):
+    adb("shell", "CLASSPATH=/data/local/tmp/rnote-gestures.jar", "app_process", "/system/bin",
+        "NotebookGestureTest", str(degrees))
+    time.sleep(0.4)
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
+    deadline = time.monotonic() + 6
+    measured = None
+    while time.monotonic() < deadline:
+        try:
+            data = adb("exec-out", "cat", remote, binary=True)
+            snapshot = json.loads(gzip.decompress(data))["data"]["engine_snapshot"]
+            measured = math.degrees(snapshot["camera"]["rotation"])
+            if math.isclose(abs(measured), expected, abs_tol=0.01):
+                print(f"Two-finger twist {degrees}° saved canvas rotation {measured}°", flush=True)
+                return
+        except (OSError, EOFError, ValueError):
+            pass
+        time.sleep(0.25)
+    raise AssertionError(f"Expected {expected}° snapped rotation. Measured {measured}°")
+
+
+def snapped_rotation(remote):
+    twist(remote, 88, 90)
+    twist(remote, 88, 180)
+    twist(remote, -177, 0)
+
+
 def open_lecture():
     # Open an unmodified desktop lecture through Android's document provider.
     # This notebook has continuous vertical pages, which enables the page badge.
@@ -241,14 +269,26 @@ def finger_scroll():
     at_lift = paper()
     time.sleep(0.14)
     coasting = paper()
-    time.sleep(2.2)
-    settled = paper()
-    time.sleep(0.3)
-    still = paper()
+    at_lift.save(results / "paper-at-lift.png")
+    coasting.save(results / "paper-coasting.png")
     moving = changed_fraction(at_lift, coasting)
-    resting = changed_fraction(settled, still)
-    print(f"Paper motion after release: {moving:.4f}; after settling: {resting:.4f}", flush=True)
-    assert moving > max(0.0008, resting * 4), "Finger release should coast before settling"
+    assert moving > 0.0008, f"Paper did not move after the finger lifted ({moving:.4f})"
+    # Wait for two consecutive still samples. Software-rendered emulator
+    # frames can arrive late even after the camera has stopped moving.
+    previous = coasting
+    consecutive = 0
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        frame = paper()
+        resting = changed_fraction(previous, frame)
+        consecutive = consecutive + 1 if resting < min(0.0005, moving / 4) else 0
+        if consecutive >= 2:
+            frame.save(results / "paper-at-rest.png")
+            print(f"PASS: Paper moved after release ({moving:.4f}) and came to rest ({resting:.4f}).", flush=True)
+            return
+        previous = frame
+    raise AssertionError("Paper did not come to rest after the swipe")
 
 
 def phone_theme(mode, dark):
@@ -287,6 +327,7 @@ def check(name, operation, *args):
 remote_note = check("notebook-round-trip", saved_ink)
 if remote_note:
     check("held-rectangle", hold_rectangle, remote_note)
+    check("two-finger-rotation", snapped_rotation, remote_note)
 open_lecture()
 check("page-navigation", jump_and_focus)
 check("finger-scrolling", finger_scroll)
