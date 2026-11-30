@@ -1,0 +1,21 @@
+--- a/app/src/main/java/org/gtk/android/ToplevelActivity.java
++++ b/app/src/main/java/org/gtk/android/ToplevelActivity.java
+@@ -225,5 +225,6 @@
+-				int identitiy = System.identityHashCode(event);
+-				// interestingly, calling MotionEvent.obtain translates it into the current View
+-				// space. No idea where it gets that information from
+-				MotionEvent copy = MotionEvent.obtainNoHistory(event);
+-				GlibContext.runOnMain(() -> notifyMotionEvent(identitiy, copy));
++				// Android reuses MotionEvent objects independently for each frame.
++				// Keep the device portion of GDK's per-contact sequence stable.
++				int device = event.getDeviceId();
++				MotionEvent copy = MotionEvent.obtain(event);
++				GlibContext.runOnMain(() -> com.github.flxzt.rnote.NotebookMotion.deliver(
++					copy, sample -> notifyMotionEvent(device, sample)));
+@@ -504 +505,2 @@
+-			this.view.requestLayout();
++			this.view.toplevel.requestFocus();
++			this.view.requestLayout();
+@@ -552,0 +555,2 @@
++		if (resultCode == RESULT_OK)
++			com.github.flxzt.rnote.RnoteApplication.persistDocumentGrant(this, data);

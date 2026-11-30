@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import time
+import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image, ImageChops
@@ -88,86 +89,103 @@ def check_ink(name, bounds):
         print(f"{name}: {dark} ink pixels, {placeholder} unsupported-transform pixels", flush=True)
         return dark > 30 and placeholder == 0
 
-stroke(650)
-first_visible = check_ink("first-stroke.png", (410, 640, 875, 755))
-# The tablet header's Save button. Exercise the normal touch path, then use
-# hardware keyboard shortcuts to reopen and save after the restart.
-adb("shell", "input", "tap", "1147", "64")
-field = picker_node(lambda n: n["class"] == "android.widget.EditText")
-tap(field)
-print("Opened Android's save picker", flush=True)
-key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
-adb("shell", "input", "text", filename)
-tap(picker_node(lambda n: n["text"].upper() == "SAVE" and n["enabled"] == "true"))
-remote = ""
-for _ in range(15):
-    found = adb("shell", f"find /sdcard/ -maxdepth 1 -iname {filename}; "
-                "for base in /sdcard/Download /sdcard/Documents "
-                "/sdcard/Android/data/com.github.flxzt.rnote/files/share/Notebooks; do "
-                f'if [ -d "$base" ]; then find "$base" -iname {filename}; fi; done').splitlines()
-    remote = next((line.strip() for line in found if line.strip().endswith(filename)), "")
-    if remote:
-        break
+def wait_window():
+    for _ in range(40):
+        if "Notebook window mapped" in adb("logcat", "-d", "-s", "Rnote:I"):
+            time.sleep(0.4)
+            return
+        time.sleep(0.4)
+    raise RuntimeError("Rnote did not open a notebook window")
+
+
+def saved_ink():
+    stroke(650)
+    first_visible = check_ink("first-stroke.png", (410, 640, 875, 755))
+    # The tablet header's Save button. Exercise the normal touch path, then use
+    # hardware keyboard shortcuts to reopen and save after the restart.
+    adb("shell", "input", "tap", "1147", "64")
+    field = picker_node(lambda n: n["class"] == "android.widget.EditText")
+    tap(field)
+    print("Opened Android's save picker", flush=True)
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    adb("shell", "input", "text", filename)
+    tap(picker_node(lambda n: n["text"].upper() == "SAVE" and n["enabled"] == "true"))
+    remote = ""
+    for _ in range(15):
+        found = adb("shell", f"find /sdcard/ -maxdepth 1 -iname {filename}; "
+                    "for base in /sdcard/Download /sdcard/Documents "
+                    "/sdcard/Android/data/com.github.flxzt.rnote/files/share/Notebooks; do "
+                    f'if [ -d "$base" ]; then find "$base" -iname {filename}; fi; done').splitlines()
+        remote = next((line.strip() for line in found if line.strip().endswith(filename)), "")
+        if remote:
+            break
+        time.sleep(0.5)
+    if not remote:
+        raise RuntimeError("Could not find the note written by DocumentsUI")
+    first = read_notebook(remote, 1)
+    (results / "first-save.rnote").write_bytes(first)
+    print("Verified one saved brush stroke in " + remote, flush=True)
+
+    adb("shell", "am", "force-stop", package)
+    adb("logcat", "-c", "-s", "Rnote:I")
+    adb("shell", "am", "start", "-W", "-n", package + "/org.gtk.android.ToplevelActivity")
+    wait_window()
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_O")
+    tap(picker_node(lambda n: n["text"] == filename))
+    time.sleep(1)
+    stroke(920)
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
+    second = read_notebook(remote, 2)
+    (results / "reopened-and-edited.rnote").write_bytes(second)
+    second_visible = check_ink("reopened-and-edited.png", (410, 910, 875, 1035))
+    assert first_visible and second_visible, "The persisted strokes should also be visible on the canvas"
+    print("PASS: A stylus stroke survived saving, process restart, reopening through DocumentsUI, editing and resaving.")
+    return remote
+
+
+def hold_rectangle(remote):
+    # Draw a slightly uneven closed shape, hold the pen down, and examine the
+    # actual saved geometry. A rectangle must have its fourth segment.
+    points = [(450, 1100), (452, 1101), (510, 1098), (605, 1103), (690, 1100),
+              (695, 1140), (696, 1195), (698, 1260), (635, 1264), (545, 1258),
+              (454, 1261), (449, 1215), (453, 1155), (452, 1104)]
+    commands = [f"input stylus motionevent DOWN {points[0][0]} {points[0][1]}"]
+    commands.extend(f"input stylus motionevent MOVE {x} {y}" for x, y in points[1:])
+    commands.extend(["sleep 0.8", "input stylus motionevent UP 452 1104"])
+    adb("shell", "\n".join(commands))
     time.sleep(0.5)
-if not remote:
-    raise RuntimeError("Could not find the note written by DocumentsUI")
-first = read_notebook(remote, 1)
-(results / "first-save.rnote").write_bytes(first)
-print("Verified one saved brush stroke in " + remote, flush=True)
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
+    shape_note = read_notebook(remote, 3)
+    (results / "held-rectangle.rnote").write_bytes(shape_note)
 
-adb("shell", "am", "force-stop", package)
-adb("shell", "am", "start", "-W", "-n", package + "/org.gtk.android.ToplevelActivity")
-time.sleep(2)
-key("KEYCODE_CTRL_LEFT", "KEYCODE_O")
-tap(picker_node(lambda n: n["text"] == filename))
-time.sleep(1)
-stroke(920)
-key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
-second = read_notebook(remote, 2)
-(results / "reopened-and-edited.rnote").write_bytes(second)
-second_visible = check_ink("reopened-and-edited.png", (410, 910, 875, 1035))
-assert first_visible and second_visible, "The persisted strokes should also be visible on the canvas"
-print("PASS: A stylus stroke survived saving, process restart, reopening through DocumentsUI, editing and resaving.")
+    def closed_rectangle(item):
+        if isinstance(item, list):
+            return any(map(closed_rectangle, item))
+        if isinstance(item, dict):
+            if "brushstroke" in item:
+                path = item["brushstroke"]["path"]
+                seg = path["segments"]
+                return (len(seg) == 4 and all("lineto" in edge for edge in seg)
+                        and seg[-1]["lineto"]["end"]["pos"] == path["start"]["pos"])
+            return any(map(closed_rectangle, item.values()))
+        return False
 
-# Draw a slightly uneven closed shape, hold the pen down, and examine the
-# actual saved geometry. A rectangle must have its fourth segment.
-points = [(450, 1100), (452, 1101), (510, 1098), (605, 1103), (690, 1100),
-          (695, 1140), (696, 1195), (698, 1260), (635, 1264), (545, 1258),
-          (454, 1261), (449, 1215), (453, 1155), (452, 1104)]
-commands = [f"input stylus motionevent DOWN {points[0][0]} {points[0][1]}"]
-commands.extend(f"input stylus motionevent MOVE {x} {y}" for x, y in points[1:])
-commands.extend(["sleep 0.8", "input stylus motionevent UP 452 1104"])
-adb("shell", "\n".join(commands))
-time.sleep(0.5)
-key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
-shape_note = read_notebook(remote, 3)
-(results / "held-rectangle.rnote").write_bytes(shape_note)
+    assert closed_rectangle(json.loads(gzip.decompress(shape_note))), "Holding did not produce four connected sides"
+    print("PASS: Holding a freehand rectangle saved a closed four-sided shape.", flush=True)
 
-def closed_rectangle(item):
-    if isinstance(item, list):
-        return any(map(closed_rectangle, item))
-    if isinstance(item, dict):
-        if "brushstroke" in item:
-            path = item["brushstroke"]["path"]
-            seg = path["segments"]
-            return (len(seg) == 4 and all("lineto" in edge for edge in seg)
-                    and seg[-1]["lineto"]["end"]["pos"] == path["start"]["pos"])
-        return any(map(closed_rectangle, item.values()))
-    return False
 
-assert closed_rectangle(json.loads(gzip.decompress(shape_note))), "Holding did not produce four connected sides"
-print("PASS: Holding a freehand rectangle saved a closed four-sided shape.", flush=True)
+def open_lecture():
+    # Open an unmodified desktop lecture through Android's document provider.
+    # This notebook has continuous vertical pages, which enables the page badge.
+    lecture = "RnoteDesktopLecture.rnote"
+    workspace = f"/sdcard/Android/data/{package}/files/share/Notebooks"
+    adb("shell", "mkdir", "-p", workspace)
+    adb("push", "misc/screenshots-pages/lecture_note_2.rnote", workspace + "/" + lecture)
+    adb("shell", "am", "force-stop", package)
+    uri = f"content://{package}.notebooks/document/notebooks%2F{lecture}"
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+        "-d", uri, "-t", "application/rnote", "-n", package + "/org.gtk.android.ToplevelActivity")
 
-# Open an unmodified desktop lecture through Android's document provider.
-# This notebook has continuous vertical pages, which enables the page badge.
-lecture = "RnoteDesktopLecture.rnote"
-workspace = f"/sdcard/Android/data/{package}/files/share/Notebooks"
-adb("shell", "mkdir", "-p", workspace)
-adb("push", "misc/screenshots-pages/lecture_note_2.rnote", workspace + "/" + lecture)
-adb("shell", "am", "force-stop", package)
-uri = f"content://{package}.notebooks/document/notebooks%2F{lecture}"
-adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
-    "-d", uri, "-t", "application/rnote", "-n", package + "/org.gtk.android.ToplevelActivity")
 
 def page_label(name):
     image_path = results / name
@@ -190,20 +208,22 @@ def wait_page(name, target):
         time.sleep(0.4)
     raise AssertionError(f"Page indicator did not show the expected page {target}")
 
-page, total = wait_page("desktop-notebook.png", None)
-target_page = 2 if page != 2 else 1
-adb("shell", "input", "tap", "1165", "148")
-time.sleep(0.5)
-key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
-adb("shell", "input", "text", str(target_page))
-key("KEYCODE_ENTER")
-assert wait_page("jump-to-page.png", target_page)[1] == total
-adb("shell", "input", "tap", "184", "64")
-time.sleep(0.5)
-assert page_label("focus-mode.png") is None
-adb("shell", "input", "tap", "184", "64")
-assert wait_page("leave-focus.png", target_page)[1] == total
-print("PASS: Desktop lecture opened, Enter jumped to a page, and focus mode hid and restored the page indicator.", flush=True)
+def jump_and_focus():
+    page, total = wait_page("desktop-notebook.png", None)
+    target_page = 2 if page != 2 else 1
+    adb("shell", "input", "tap", "1165", "148")
+    time.sleep(0.5)
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    adb("shell", "input", "text", str(target_page))
+    key("KEYCODE_ENTER")
+    assert wait_page("jump-to-page.png", target_page)[1] == total
+    adb("shell", "input", "tap", "184", "64")
+    time.sleep(0.5)
+    assert page_label("focus-mode.png") is None
+    adb("shell", "input", "tap", "184", "64")
+    assert wait_page("leave-focus.png", target_page)[1] == total
+    print("PASS: Desktop lecture opened, Enter jumped to a page, and focus mode hid and restored the page indicator.", flush=True)
+
 
 # Capture only the document, excluding the pointer, system bars, and toolbars.
 # Compare immediately after the finger lifts, during deceleration, and at rest.
@@ -216,23 +236,21 @@ def changed_fraction(first, second):
     histogram = ImageChops.difference(first, second).histogram()
     return sum(histogram[8:]) / sum(histogram)
 
-adb("shell", "input", "touchscreen", "swipe", "630", "1080", "630", "780", "190")
-at_lift = paper()
-time.sleep(0.14)
-coasting = paper()
-time.sleep(2.2)
-settled = paper()
-time.sleep(0.3)
-still = paper()
-moving = changed_fraction(at_lift, coasting)
-resting = changed_fraction(settled, still)
-print(f"Paper motion after release: {moving:.4f}; after settling: {resting:.4f}", flush=True)
-assert moving > max(0.0008, resting * 4), "Finger release should coast before settling"
+def finger_scroll():
+    adb("shell", "input", "touchscreen", "swipe", "630", "1080", "630", "780", "190")
+    at_lift = paper()
+    time.sleep(0.14)
+    coasting = paper()
+    time.sleep(2.2)
+    settled = paper()
+    time.sleep(0.3)
+    still = paper()
+    moving = changed_fraction(at_lift, coasting)
+    resting = changed_fraction(settled, still)
+    print(f"Paper motion after release: {moving:.4f}; after settling: {resting:.4f}", flush=True)
+    assert moving > max(0.0008, resting * 4), "Finger release should coast before settling"
 
-# Use the same installed application on a phone-width display. The toolbar,
-# theme change, and document must survive the Android configuration changes.
-adb("shell", "wm", "size", "1080x2160")
-adb("shell", "wm", "density", "420")
+
 def phone_theme(mode, dark):
     adb("shell", "cmd", "uimode", "night", mode)
     target = results / ("phone-dark.png" if dark else "phone-light.png")
@@ -247,6 +265,31 @@ def phone_theme(mode, dark):
                 return
     raise AssertionError(f"Phone header did not follow Android night mode {mode}")
 
-phone_theme("yes", True)
-phone_theme("no", False)
-print("PASS: The notebook remained open on a phone-sized screen in light and dark modes.", flush=True)
+def phone_layout():
+    adb("shell", "wm", "size", "1080x2160")
+    adb("shell", "wm", "density", "420")
+    phone_theme("yes", True)
+    phone_theme("no", False)
+    print("PASS: Rnote stayed open on a phone-sized screen in light and dark modes.", flush=True)
+
+
+failures = []
+def check(name, operation, *args):
+    try:
+        return operation(*args)
+    except Exception:
+        failures.append(name)
+        traceback.print_exc()
+        (results / f"failure-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        return None
+
+
+remote_note = check("notebook-round-trip", saved_ink)
+if remote_note:
+    check("held-rectangle", hold_rectangle, remote_note)
+open_lecture()
+check("page-navigation", jump_and_focus)
+check("finger-scrolling", finger_scroll)
+check("phone-layout", phone_layout)
+if failures:
+    raise SystemExit("Failed Android checks: " + ", ".join(failures))

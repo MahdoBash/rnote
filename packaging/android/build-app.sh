@@ -24,16 +24,16 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV
 export CARGO_BUILD_JOBS=2
 java_dir="$project/app/src/main/java/com/github/flxzt/rnote"
 mkdir -p "$java_dir"
-cp packaging/android/{RnoteApplication,NotebookPrintAdapter,NotebooksProvider}.java "$java_dir/"
+cp packaging/android/{RnoteApplication,NotebookMotion,NotebookPrintAdapter,NotebooksProvider}.java "$java_dir/"
 activity="$project/app/src/main/java/org/gtk/android/ToplevelActivity.java"
-# Hardware keyboard events are delivered to the focused Android View. GTK
-# creates this surface after the Activity has already chosen its initial focus.
-sed -i '/this.view.requestLayout();/i\            this.view.toplevel.requestFocus();' "$activity"
-# Keep the access that Android offered for the chosen notebook or workspace.
-sed -i '/protected void onActivityResult(int requestCode, int resultCode, Intent data) {/a\        if (resultCode == RESULT_OK) com.github.flxzt.rnote.RnoteApplication.persistDocumentGrant(this, data);' "$activity"
+if ! grep -q 'NotebookMotion.deliver' "$activity"; then
+  patch --forward -d "$project" -p1 < "$root/packaging/android/surface-input.diff"
+fi
 sed -i 's/android:name="org.gtk.android.RuntimeApplication"/android:name="com.github.flxzt.rnote.RnoteApplication"/' "$project/app/src/main/AndroidManifest.xml"
 manifest="$project/app/src/main/AndroidManifest.xml"
-sed -i '/<\/application>/i\    <provider android:name="com.github.flxzt.rnote.NotebooksProvider" android:authorities="com.github.flxzt.rnote.notebooks" android:permission="android.permission.MANAGE_DOCUMENTS" android:grantUriPermissions="true" android:exported="true"><intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent-filter></provider>' "$manifest"
+if ! grep -q 'android:name="com.github.flxzt.rnote.NotebooksProvider"' "$manifest"; then
+  sed -i '/<\/application>/i\    <provider android:name="com.github.flxzt.rnote.NotebooksProvider" android:authorities="com.github.flxzt.rnote.notebooks" android:permission="android.permission.MANAGE_DOCUMENTS" android:grantUriPermissions="true" android:exported="true"><intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent-filter></provider>' "$manifest"
+fi
 python3 packaging/android/resources.py "$assets" "$sysroot"
 cargo rustc --locked --lib -p rnote --target "$target" --crate-type cdylib
 so="target/$target/debug/librnote.so"
@@ -49,9 +49,11 @@ apk=$(find "$project/app/build/outputs/apk/release" -name "*-$abi-release-unsign
 test -n "$apk"
 signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 if [[ "$arch" == x86_64 ]]; then
-  keytool -genkeypair -keystore "$runtime/emulator.p12" -storetype PKCS12 \
-    -storepass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 \
-    -dname "CN=Rnote emulator test"
+  if [[ ! -f "$runtime/emulator.p12" ]]; then
+    keytool -genkeypair -keystore "$runtime/emulator.p12" -storetype PKCS12 \
+      -storepass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 \
+      -dname "CN=Rnote emulator test"
+  fi
   "$signer" sign --ks "$runtime/emulator.p12" --ks-pass pass:android \
     --out "$root/android-dist/Rnote-$abi.apk" "$apk"
   "$signer" verify --verbose "$root/android-dist/Rnote-$abi.apk"
