@@ -271,6 +271,7 @@ def formatted_text(remote):
                 (results / "formatted-text.rnote").write_bytes(data)
                 print("PASS: The Typewriter sidebar saved bold, italic, underlined and right-aligned text.", flush=True)
                 return
+    (results / "typewriter-result.rnote").write_bytes(data)
     raise AssertionError("The notebook did not contain text with the selected sidebar formatting")
 
 

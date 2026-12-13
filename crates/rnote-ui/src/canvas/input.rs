@@ -85,6 +85,12 @@ pub(crate) fn handle_pointer_controller_event(
             trace!("canvas event ButtonPress - gdk_button: {gdk_button}, is_stylus: {is_stylus}");
 
             if is_stylus {
+                // Android sends the first contact as a primary button press.
+                // A tap can end without a single motion event.
+                #[cfg(target_os = "android")]
+                if gdk_button == gdk::BUTTON_PRIMARY {
+                    pen_state = PenState::Down;
+                }
                 if gdk_button == gdk::BUTTON_PRIMARY
                     || gdk_button == gdk::BUTTON_SECONDARY
                     || gdk_button == gdk::BUTTON_MIDDLE
@@ -297,6 +303,46 @@ pub(crate) fn handle_key_controller_key_released(
     gdk_modifiers: gdk::ModifierType,
 ) {
     trace!("canvas event key released - gdk_key: {gdk_key:?}, gdk_modifiers: {gdk_modifiers:?}");
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn install_typewriter_tap(canvas: &RnCanvas) {
+    use gtk4::glib::clone;
+    use rnote_engine::pens::PenStyle;
+
+    // With touch drawing off, a tap places the caret, while a drag or a
+    // second contact still belongs to the scroll and zoom gestures.
+    let tap = gtk4::GestureClick::builder().touch_only(true).build();
+    tap.connect_released(clone!(
+        #[weak]
+        canvas,
+        move |gesture, presses, x, y| {
+            if !gesture.is_recognized()
+                || canvas.touch_drawing()
+                || canvas.engine_ref().current_pen_style_w_override() != PenStyle::Typewriter
+            {
+                return;
+            }
+            let pos = canvas.engine_ref().camera.transform().inverse()
+                .transform_point2(Vector2::new(x, y));
+            let element = Element::new(pos, Element::PRESSURE_DEFAULT);
+            let now = Instant::now();
+            canvas.grab_focus();
+            let mut engine = canvas.engine_mut();
+            let (_, mut flags) = engine.handle_pen_event(
+                PenEvent::Down { element, modifier_keys: HashSet::new() }, None, now);
+            flags |= engine.handle_pen_event(
+                PenEvent::Up { element, modifier_keys: HashSet::new() }, None, now).1;
+            match presses {
+                2 => engine.text_select_closest_word(),
+                3 => engine.text_select_closest_line(),
+                _ => {}
+            }
+            drop(engine);
+            canvas.emit_handle_widget_flags(flags);
+        }
+    ));
+    canvas.add_controller(tap);
 }
 
 pub(crate) fn handle_imcontext_text_commit(canvas: &RnCanvas, text: &str) {

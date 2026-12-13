@@ -478,6 +478,9 @@ mod imp {
         fn setup_input(&self) {
             let obj = self.obj();
 
+            #[cfg(target_os = "android")]
+            super::input::install_typewriter_tap(&obj);
+
             // Pointer controller
             let pen_state = Cell::new(PenState::Up);
             let stylus_active = Cell::new(false);
