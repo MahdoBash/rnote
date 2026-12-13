@@ -136,6 +136,12 @@ pub(crate) fn handle_pointer_controller_event(
                 // again, this is the method to detect proximity on stylus.
                 if gdk_button == gdk::BUTTON_PRIMARY {
                     pen_state = PenState::Up;
+                    // Android doesn't send ProximityOut after a pen lifts.
+                    // Let a later finger stroke start when touch drawing is on.
+                    #[cfg(target_os = "android")]
+                    {
+                        stylus_active = false;
+                    }
                 } else {
                     // Workaround for https://github.com/flxzt/rnote/issues/785
                     // On window only one button release event is sent when the
@@ -309,30 +315,60 @@ pub(crate) fn handle_key_controller_key_released(
 pub(super) fn install_typewriter_tap(canvas: &RnCanvas) {
     use gtk4::glib::clone;
     use rnote_engine::pens::PenStyle;
+    use std::{cell::Cell, rc::Rc};
 
     // With touch drawing off, a tap places the caret, while a drag or a
     // second contact still belongs to the scroll and zoom gestures.
     let tap = gtk4::GestureClick::builder().touch_only(true).build();
+    let pending = Rc::new(Cell::new(false));
+    tap.connect_pressed(clone!(
+        #[strong]
+        pending,
+        move |_, _, _, _| pending.set(true)
+    ));
+    // GTK can emit "released" even after the click crossed the drag threshold.
+    tap.connect_stopped(clone!(
+        #[strong]
+        pending,
+        move |_| pending.set(false)
+    ));
     tap.connect_released(clone!(
         #[weak]
         canvas,
-        move |gesture, presses, x, y| {
-            if !gesture.is_recognized()
+        move |_, presses, x, y| {
+            if !pending.replace(false)
                 || canvas.touch_drawing()
                 || canvas.engine_ref().current_pen_style_w_override() != PenStyle::Typewriter
             {
                 return;
             }
-            let pos = canvas.engine_ref().camera.transform().inverse()
+            let pos = canvas
+                .engine_ref()
+                .camera
+                .transform()
+                .inverse()
                 .transform_point2(Vector2::new(x, y));
             let element = Element::new(pos, Element::PRESSURE_DEFAULT);
             let now = Instant::now();
             canvas.grab_focus();
             let mut engine = canvas.engine_mut();
             let (_, mut flags) = engine.handle_pen_event(
-                PenEvent::Down { element, modifier_keys: HashSet::new() }, None, now);
-            flags |= engine.handle_pen_event(
-                PenEvent::Up { element, modifier_keys: HashSet::new() }, None, now).1;
+                PenEvent::Down {
+                    element,
+                    modifier_keys: HashSet::new(),
+                },
+                None,
+                now,
+            );
+            let (_, released) = engine.handle_pen_event(
+                PenEvent::Up {
+                    element,
+                    modifier_keys: HashSet::new(),
+                },
+                None,
+                now,
+            );
+            flags |= released;
             match presses {
                 2 => engine.text_select_closest_word(),
                 3 => engine.text_select_closest_line(),

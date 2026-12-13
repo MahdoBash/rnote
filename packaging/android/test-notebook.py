@@ -275,6 +275,31 @@ def formatted_text(remote):
     raise AssertionError("The notebook did not contain text with the selected sidebar formatting")
 
 
+def touch_typewriter(remote):
+    # Switch away and back so the previous selection is no longer active.
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_1")
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_3")
+    time.sleep(0.5)
+    adb("shell", "input", "touchscreen", "tap", "350", "525")
+    time.sleep(0.7)
+    adb("shell", "input", "text", "Finger")
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_S")
+    for _ in range(18):
+        time.sleep(0.3)
+        data = adb("exec-out", "cat", remote, binary=True)
+        try:
+            records = json.loads(gzip.decompress(data))["data"]["engine_snapshot"]["stroke_components"]
+        except (OSError, EOFError, ValueError):
+            continue
+        texts = [(r.get("value") or {}).get("textstroke", {}).get("text") for r in records]
+        if "AndroidNotebook" in texts and "Finger" in texts:
+            (results / "touch-typewriter.rnote").write_bytes(data)
+            print("PASS: A finger tap created an independent text box while touch drawing was off.", flush=True)
+            return
+    (results / "touch-typewriter-result.rnote").write_bytes(data)
+    raise AssertionError("A finger tap did not place the Typewriter caret")
+
+
 def open_lecture():
     # Open an unmodified desktop lecture through Android's document provider.
     # This notebook has continuous vertical pages, which enables the page badge.
@@ -394,6 +419,20 @@ def phone_layout():
     print("PASS: Rnote stayed open on a phone-sized screen in light and dark modes.", flush=True)
 
 
+def print_preview():
+    key("KEYCODE_CTRL_LEFT", "KEYCODE_P")
+    for _ in range(35):
+        time.sleep(0.5)
+        resumed = adb("shell", "dumpsys", "activity", "activities").partition("topResumedActivity=")[2]
+        if "printspooler" in resumed.partition("\n")[0]:
+            time.sleep(1.5)
+            (results / "print-preview.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+            key("KEYCODE_BACK")
+            print("PASS: The desktop lecture launched Android print preview.", flush=True)
+            return
+    raise AssertionError("Android did not open print preview")
+
+
 failures = []
 def check(name, operation, *args):
     try:
@@ -410,9 +449,11 @@ if remote_note:
     check("held-rectangle", hold_rectangle, remote_note)
     check("two-finger-rotation", snapped_rotation, remote_note)
     check("typewriter", formatted_text, remote_note)
+    check("finger-typewriter", touch_typewriter, remote_note)
 open_lecture()
 check("page-navigation", jump_and_focus)
 check("finger-scrolling", finger_scroll)
 check("phone-layout", phone_layout)
+check("print-preview", print_preview)
 if failures:
     raise SystemExit("Failed Android checks: " + ", ".join(failures))
