@@ -123,6 +123,7 @@ jobs:
           $setup = Start-Process $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installation" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer failed: $($setup.ExitCode)" }
           # Hosted runners have no supported GPU; exercise startup with Cairo.
+          if (!(Test-Path "$installation/etc/fonts/fonts.conf")) { throw "Missing font configuration" }
           $env:GSK_RENDERER = "cairo"
           $env:RNOTE_TRACE_WINDOWS_REGIONS = "1"
           $app = Start-Process "$installation/bin/rnote.exe" -PassThru -RedirectStandardError "$env:RUNNER_TEMP/rnote-stderr.txt"
@@ -140,7 +141,7 @@ jobs:
           }
           Stop-Process -Id $app.Id
           $errors = Get-Content "$env:RUNNER_TEMP/rnote-stderr.txt" -Raw
-          if ($errors -match "(CRITICAL|panicked|Failed to build template)") { throw $errors }
+          if ($errors -match "(CRITICAL|panicked|Failed to build template|Fontconfig error: Cannot load default config)") { throw $errors }
 
       - name: Compare Windows touch scrolling with GTK
         shell: pwsh
@@ -155,6 +156,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload window check image
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: window-check

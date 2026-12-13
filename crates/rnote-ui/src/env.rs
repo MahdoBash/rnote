@@ -137,9 +137,11 @@ pub(crate) fn setup_env() -> anyhow::Result<()> {
             unsafe { std::env::set_var("GSK_RENDERER", "vulkan") };
         }
 
-        // Without DirectComposition GSK falls back to the cairo software
-        // renderer, where strokes and images render as flat coloured (pink) boxes.
-        if std::env::var_os("GDK_DEBUG").is_none() {
+        // Keep DirectComposition on the normal GPU path. GTK's software
+        // renderer can submit stale dirty rectangles to DXGI on restore.
+        // When explicitly using Cairo, present directly through Win32.
+        let software = std::env::var("GSK_RENDERER").is_ok_and(|s| s == "cairo");
+        if !software && std::env::var_os("GDK_DEBUG").is_none() {
             unsafe { std::env::set_var("GDK_DEBUG", "dcomp") };
         }
         // On Windows, pangocairo renders glyphs through cairo's win32 font backend, which goes to DirectWrite
@@ -150,7 +152,23 @@ pub(crate) fn setup_env() -> anyhow::Result<()> {
         // typewriter is used.
         //
         // The fontconfig/freetype backend works correctly here, so select it explicitly.
-        // Fontconfig is present and configured in the MSYS2 environment the app is built and shipped with.
+        // Use the installer’s matching fonts.conf and substitution rules, even
+        // if Fontconfig was built on a machine with a different prefix.
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("FONTCONFIG_PATH").is_none() {
+            use std::os::windows::ffi::OsStrExt;
+            let fonts = exec_parent_dir()?.join("../etc/fonts");
+            if fonts.join("fonts.conf").is_file() {
+                let wide = |value: &OsStr| value.encode_wide().chain([0]).collect::<Vec<u16>>();
+                let key = wide(OsStr::new("FONTCONFIG_PATH"));
+                let value = wide(fonts.as_os_str());
+                unsafe extern "C" {
+                    fn _wputenv_s(name: *const u16, value: *const u16) -> i32;
+                }
+                // As below, update the CRT while startup is single-threaded.
+                unsafe { _wputenv_s(key.as_ptr(), value.as_ptr()) };
+            }
+        }
         //
         // This deliberately does not use `std::env::set_var`: on Windows that only calls SetEnvironmentVariableW,
         // which updates the Win32 environment block but not the copy the C runtime builds at startup.

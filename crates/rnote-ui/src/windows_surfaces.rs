@@ -190,7 +190,7 @@ fn clip(
             let full = (0, 0, 0, 0, 0);
             if last.get() != Some(full) && SetWindowRgn(window, std::ptr::null_mut(), 1) != 0 {
                 last.set(Some(full));
-                crate::window_shadow_win::update(window, false, scale, [0; 4]);
+                crate::window_shadow_win::update(window, false, false, scale, [0; 4]);
             }
             return;
         }
@@ -245,8 +245,8 @@ fn clip(
         } else {
             // On success Windows owns the region. Do not delete it.
             last.set(Some(key));
-            if widget.is::<gtk4::Window>() {
-                crate::window_shadow_win::update(window, true, scale, shadow_bounds);
+            if let Some(top) = widget.downcast_ref::<gtk4::Window>() {
+                crate::window_shadow_win::update(window, true, top.is_resizable(), scale, shadow_bounds);
             }
         }
     }

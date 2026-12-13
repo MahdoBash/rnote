@@ -118,6 +118,7 @@ unsafe extern "system" {
 struct Shadow {
     window: Handle,
     enabled: Cell<bool>,
+    resizable: Cell<bool>,
     bounds: Cell<[i32; 4]>,
     scale: Cell<f64>,
     rendered: Cell<Option<(i32, i32, i32)>>,
@@ -125,7 +126,7 @@ struct Shadow {
     updating: Cell<bool>,
 }
 
-pub(crate) fn update(owner: Handle, enabled: bool, scale: f64, bounds: [i32; 4]) {
+pub(crate) fn update(owner: Handle, enabled: bool, resizable: bool, scale: f64, bounds: [i32; 4]) {
     unsafe {
         let mut data = 0usize;
         if GetWindowSubclass(owner, Some(messages), ID, &mut data) == 0 {
@@ -153,6 +154,7 @@ pub(crate) fn update(owner: Handle, enabled: bool, scale: f64, bounds: [i32; 4])
             let state = Box::new(Shadow {
                 window,
                 enabled: Cell::new(enabled),
+                resizable: Cell::new(resizable),
                 bounds: Cell::new(bounds),
                 scale: Cell::new(scale),
                 rendered: Cell::new(None),
@@ -168,11 +170,39 @@ pub(crate) fn update(owner: Handle, enabled: bool, scale: f64, bounds: [i32; 4])
         }
         let state = &*(data as *mut Shadow);
         state.enabled.set(enabled);
+        state.resizable.set(resizable);
         state.bounds.set(bounds);
         state.scale.set(scale);
         sync(owner, state);
     }
 }
+// GTK's outside resize handles are removed by the rounded window region.
+// Return standard Win32 hit codes just inside the visible outline instead.
+fn resize_hit([left, top, right, bottom]: [i32; 4], scale: f64, x: i32, y: i32) -> Option<isize> {
+    if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+        return None;
+    }
+    let band = (5.0 * scale).ceil() as i32;
+    let corner = (14.0 * scale).ceil() as i32;
+    let dx = (x - left).min(right - 1 - x);
+    let dy = (y - top).min(bottom - 1 - y);
+    if dx >= band && dy >= band && (dx >= corner || dy >= corner) {
+        return None;
+    }
+    let west = x - left < right - 1 - x;
+    let north = y - top < bottom - 1 - y;
+    Some(match (dx < corner, dy < corner) {
+        (true, true) => match (north, west) {
+            (true, true) => 13,   // HTTOPLEFT
+            (true, false) => 14,  // HTTOPRIGHT
+            (false, true) => 16,  // HTBOTTOMLEFT
+            (false, false) => 17, // HTBOTTOMRIGHT
+        },
+        (true, false) => if west { 10 } else { 11 },
+        _ => if north { 12 } else { 15 },
+    })
+}
+
 unsafe extern "system" fn messages(
     owner: Handle,
     message: u32,
@@ -182,6 +212,19 @@ unsafe extern "system" fn messages(
     data: usize,
 ) -> isize {
     unsafe {
+        if message == 0x0084 { // WM_NCHITTEST, signed screen coordinates
+            let state = &*(data as *const Shadow);
+            let mut rect = Rect::default();
+            if state.enabled.get() && state.resizable.get() && IsZoomed(owner) == 0
+                && GetWindowRect(owner, &mut rect) != 0
+            {
+                let x = l as i16 as i32 - rect.left;
+                let y = (l >> 16) as i16 as i32 - rect.top;
+                if let Some(hit) = resize_hit(state.bounds.get(), state.scale.get(), x, y) {
+                    return hit;
+                }
+            }
+        }
         if message == 0x0082 {
             // WM_NCDESTROY
             RemoveWindowSubclass(owner, Some(messages), ID);
@@ -363,6 +406,21 @@ unsafe fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hit_targets_follow_visible_bounds() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let hit = |x, y| resize_hit([13, 13, 591, 718], scale, x, y);
+            for (x, y, code) in [(13,300,10), (590,300,11), (200,13,12), (200,717,15),
+                (21,21,13), (582,21,14), (21,709,16), (582,709,17)] {
+                assert_eq!(hit(x, y), Some(code));
+            }
+            assert_eq!(hit(12, 300), None);
+            assert_eq!(hit(591, 300), None);
+            assert_eq!(hit(200, 300), None);
+            assert_eq!(hit(200, 25), None);
+        }
+    }
+
     #[test]
     fn center_is_transparent_and_shadow_fades_outward() {
         assert_eq!(alpha(200.0, 150.0, 400.0, 300.0, 12.0, 1.0), 0);

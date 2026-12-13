@@ -75,6 +75,8 @@ Source: "{#meson_source_root}\crates\rnote-ui\data\icons\application-rnote.ico";
 Source: "{#meson_source_root}\crates\rnote-ui\data\icons\scalable\apps\{#app_name}.svg"; DestDir: "{app}\share\icons\hicolor\scalable\apps"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Locale
 Source: "{#meson_build_root}\locale\*"; DestDir: "{app}\share\locale"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Bundle Fontconfig defaults and aliases from the same package as the DLL.
+Source: "{#build_environment_path}\etc\fonts\*"; DestDir: "{app}\etc\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Fonts
 Source: "{#meson_source_root}\crates\rnote-engine\data\fonts\GrapeNuts-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Grape Nuts"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#meson_source_root}\crates\rnote-engine\data\fonts\OpenDyslexic-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "OpenDyslexic"; Flags: onlyifdoesntexist uninsneveruninstall

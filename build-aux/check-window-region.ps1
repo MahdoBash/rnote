@@ -30,6 +30,17 @@ public static class WindowRegionCheck {
         if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref m)) throw new Exception("Monitor lookup failed");
         return m.Work;
     }
+    [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr w, uint msg, IntPtr wp, IntPtr lp);
+    public static void CheckResize(IntPtr w, int l, int t, int r, int b) {
+        int cx = (l+r)/2, cy = (t+b)/2;
+        int[,] probes = { {l+2,cy,10}, {r-3,cy,11}, {cx,t+2,12}, {cx,b-3,15},
+            {l+9,t+9,13}, {r-10,t+9,14}, {l+9,b-10,16}, {r-10,b-10,17} };
+        for(int i=0; i<8; i++) {
+            int point = (probes[i,0] & 65535) | (probes[i,1] << 16);
+            long hit = SendMessageW(w, 0x84, IntPtr.Zero, new IntPtr(point)).ToInt64();
+            if (hit != probes[i,2]) throw new Exception("Expected resize code " + probes[i,2] + ", got " + hit);
+        }
+    }
     public static IntPtr FindShadow(IntPtr owner) {
         IntPtr result=IntPtr.Zero;
         EnumWindows((window, data) => {
@@ -80,6 +91,9 @@ function Test-ShadowBounds([IntPtr]$owner) {
         [WindowRegionCheck]::GetWindowRgnBox($owner, [ref]$visible) -le 1) {
         throw "Unable to measure window and shadow"
     }
+    [WindowRegionCheck]::CheckResize($owner, ($outer.Left+$visible.Left), ($outer.Top+$visible.Top),
+        ($outer.Left+$visible.Right), ($outer.Top+$visible.Bottom))
+    Write-Output "All four edges and corners accept resize drags"
     $left = $outer.Left + $visible.Left - $frame.Left
     $right = $frame.Right - $outer.Left - $visible.Right
     $top = $outer.Top + $visible.Top - $frame.Top
