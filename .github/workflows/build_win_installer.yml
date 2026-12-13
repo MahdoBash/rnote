@@ -158,7 +158,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: window-check
-          path: window-check.png
+          path: window-*.png
           if-no-files-found: error
 
       - name: Upload installer (workflow artifact)

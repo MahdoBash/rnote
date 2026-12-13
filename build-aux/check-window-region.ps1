@@ -12,6 +12,24 @@ public static class WindowRegionCheck {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr window, int index);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr w, int command);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr w);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr w, uint flags);
+    [StructLayout(LayoutKind.Sequential)] public struct MonitorInfo {
+        public int Size;
+        public Rect Monitor, Work;
+        public uint Flags;
+    }
+    [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")] public static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    public static Rect WorkArea(IntPtr w) {
+        var m = new MonitorInfo();
+        m.Size = Marshal.SizeOf(typeof(MonitorInfo));
+        if (!GetMonitorInfo(MonitorFromWindow(w, 2), ref m)) throw new Exception("Monitor lookup failed");
+        return m.Work;
+    }
     public static IntPtr FindShadow(IntPtr owner) {
         IntPtr result=IntPtr.Zero;
         EnumWindows((window, data) => {
@@ -58,3 +76,48 @@ try {
     $graphics.CopyFromScreen($x, $y, 0, 0, $bitmap.Size)
     $bitmap.Save((Join-Path $pwd "window-check.png"))
 } finally { $graphics.Dispose(); $bitmap.Dispose() }
+
+$hwnd = [IntPtr]$WindowHandle
+$context = [WindowRegionCheck]::GetWindowDpiAwarenessContext($hwnd)
+if (-not [WindowRegionCheck]::AreDpiAwarenessContextsEqual($context, [IntPtr](-4))) {
+    throw "The installed Rnote window is not per-monitor DPI aware V2"
+}
+Write-Output "Per-monitor V2 verified, window DPI $([WindowRegionCheck]::GetDpiForWindow($hwnd))"
+$region = [WindowRegionCheck]::CreateRectRgn(0, 0, 0, 0)
+try {
+    # Repeat because a stale rounded-region cache only fails after the first restore.
+    foreach ($iteration in 1..2) {
+        [void][WindowRegionCheck]::ShowWindowAsync($hwnd, 3)
+        for ($i=0; $i -lt 50; $i++) {
+            Start-Sleep -Milliseconds 120
+            if ([WindowRegionCheck]::IsZoomed($hwnd) -and
+                [WindowRegionCheck]::GetWindowRgn($hwnd, $region) -eq 0 -and
+                [WindowRegionCheck]::FindShadow($hwnd) -eq [IntPtr]::Zero) { break }
+        }
+        if ($i -eq 50) { throw "The maximized window retained a clipping region or shadow" }
+        Start-Sleep -Milliseconds 500
+        $area = [WindowRegionCheck]::WorkArea($hwnd)
+        [void][WindowRegionCheck]::GetWindowRect($hwnd, [ref]$rect)
+        if ($rect.Left -gt $area.Left -or $rect.Top -gt $area.Top -or
+            $rect.Right -lt $area.Right -or $rect.Bottom -lt $area.Bottom) {
+            throw "Maximized window did not cover the work area"
+        }
+        $bitmap = New-Object System.Drawing.Bitmap(($area.Right - $area.Left), ($area.Bottom - $area.Top))
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($area.Left, $area.Top, 0, 0, $bitmap.Size)
+            $bitmap.Save((Join-Path $pwd "window-maximized-$iteration.png"))
+        } finally { $graphics.Dispose(); $bitmap.Dispose() }
+        [void][WindowRegionCheck]::ShowWindowAsync($hwnd, 9)
+        for ($i=0; $i -lt 50; $i++) {
+            Start-Sleep -Milliseconds 120
+            if (-not [WindowRegionCheck]::IsZoomed($hwnd) -and
+                [WindowRegionCheck]::GetWindowRgn($hwnd, $region) -gt 0 -and
+                -not [WindowRegionCheck]::PtInRegion($region, 0, 0) -and
+                [WindowRegionCheck]::PtInRegion($region, 100, 100) -and
+                [WindowRegionCheck]::FindShadow($hwnd) -ne [IntPtr]::Zero) { break }
+        }
+        if ($i -eq 50) { throw "Restore did not bring back the rounded window and shadow" }
+        Write-Output "Full work area, unclipped maximized window and restore passed ($iteration)"
+    }
+} finally { [void][WindowRegionCheck]::DeleteObject($region) }

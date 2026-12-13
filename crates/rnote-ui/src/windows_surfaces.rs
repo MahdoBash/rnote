@@ -26,6 +26,7 @@ unsafe extern "C" {
 }
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn IsZoomed(window: Handle) -> i32;
     fn GetWindowRect(window: Handle, rect: *mut Rect) -> i32;
     fn GetClientRect(window: Handle, rect: *mut Rect) -> i32;
     fn ClientToScreen(window: Handle, point: *mut Point) -> i32;
@@ -69,17 +70,6 @@ pub(crate) fn install() {
             std::ptr::null_mut(),
             None,
         );
-        let mapped_signal = glib::gobject_ffi::g_signal_lookup(
-            c"map".as_ptr(),
-            gtk4::Widget::static_type().into_glib(),
-        );
-        glib::gobject_ffi::g_signal_add_emission_hook(
-            mapped_signal,
-            0,
-            Some(mapped),
-            std::ptr::null_mut(),
-            None,
-        );
         glib::gobject_ffi::g_type_class_unref(widget_class);
     }
 }
@@ -106,44 +96,46 @@ unsafe extern "C" fn realized(
         popover.set_has_arrow(false);
     }
     if let Some(surface) = widget.native().and_then(|native| native.surface()) {
+        // One cache for layout, map and state changes. A stale layout cache
+        // must never suppress restoring the corners after maximization.
         let last = Rc::new(Cell::new(None));
         let weak = widget.downgrade();
+        let cache = last.clone();
         surface.connect_layout(move |surface, _, _| {
             if let Some(widget) = weak.upgrade() {
-                clip(&widget, surface, &last);
+                clip(&widget, surface, &cache);
             }
         });
+        // Window state may change without changing the logical size. Also
+        // recheck after GTK allocates the new CSS border and shadow margins.
+        for property in ["mapped", "state", "scale"] {
+            if !surface.has_property(property) {
+                continue;
+            }
+            let weak = widget.downgrade();
+            let cache = last.clone();
+            surface.connect_notify_local(Some(property), move |surface, _| {
+                if let Some(widget) = weak.upgrade() {
+                    if surface.is_mapped() {
+                        check_after_allocation(&widget, cache.clone());
+                    }
+                }
+            });
+        }
+        check_after_allocation(&widget, last);
     }
     1
 }
 
-// Initial surface layout may happen inside realize, before our layout handler
-// is connected. Mapping is a separate, guaranteed initial clipping point.
-unsafe extern "C" fn mapped(
-    _: *mut glib::gobject_ffi::GSignalInvocationHint,
-    count: u32,
-    values: *const glib::gobject_ffi::GValue,
-    _: *mut c_void,
-) -> glib::ffi::gboolean {
-    if count == 0 {
-        return 1;
-    }
-    let widget: gtk4::Widget = unsafe {
-        from_glib_none(glib::gobject_ffi::g_value_get_object(values) as *mut gtk4::ffi::GtkWidget)
-    };
-    if !widget.is::<gtk4::Window>() && !widget.is::<gtk4::Popover>() {
-        return 1;
-    }
-    let last = Cell::new(None);
+type Region = (i32, i32, i32, i32, i32);
+
+fn check_after_allocation(widget: &gtk4::Widget, last: Rc<Cell<Option<Region>>>) {
     let frames = Cell::new(0);
     widget.add_tick_callback(move |widget, _| {
-        if let Some(native) = widget.dynamic_cast_ref::<gtk4::Native>() {
-            if let Some(surface) = native.surface() {
-                clip(widget, &surface, &last);
-            }
+        if let Some(surface) = widget.native().and_then(|native| native.surface()) {
+            clip(widget, &surface, &last);
         }
-        // Tick callbacks precede allocation. The second frame also covers a
-        // widget that had no allocated content in its first frame.
+        // Tick callbacks precede allocation. The next frame sees the final bounds.
         frames.set(frames.get() + 1);
         if frames.get() >= 2 {
             glib::ControlFlow::Break
@@ -151,13 +143,12 @@ unsafe extern "C" fn mapped(
             glib::ControlFlow::Continue
         }
     });
-    1
 }
 
 fn clip(
     widget: &gtk4::Widget,
     surface: &gtk4::gdk::Surface,
-    last: &Cell<Option<(i32, i32, i32, i32, i32)>>,
+    last: &Cell<Option<Region>>,
 ) {
     let Some(native) = widget.native() else {
         return;
@@ -190,6 +181,18 @@ fn clip(
         if window.is_null() {
             return;
         }
+        // The whole native window belongs to Windows in either state. Even
+        // a "square" region computed from GTK's rounded allocation can leave
+        // one physical column uncovered. NULL removes the region entirely.
+        let scale = surface.scale();
+        if square || (widget.is::<gtk4::Window>() && IsZoomed(window) != 0) {
+            let full = (0, 0, 0, 0, 0);
+            if last.get() != Some(full) && SetWindowRgn(window, std::ptr::null_mut(), 1) != 0 {
+                last.set(Some(full));
+                crate::window_shadow_win::update(window, false, scale, [0; 4]);
+            }
+            return;
+        }
         let mut outer = Rect::default();
         let mut client = Rect::default();
         let mut origin = Point::default();
@@ -199,16 +202,22 @@ fn clip(
         {
             return;
         }
-        let scale = (client.right - client.left) as f64 / surface.width() as f64;
-        let x = origin.x - outer.left + ((bounds.x() as f64 + tx) * scale).round() as i32;
-        let y = origin.y - outer.top + ((bounds.y() as f64 + ty) * scale).round() as i32;
-        let right = x + (bounds.width() as f64 * scale).round() as i32;
-        let bottom = y + (bounds.height() as f64 * scale).round() as i32;
-        let diameter = if square {
-            0
-        } else {
-            (24.0 * scale).round() as i32
-        };
+        // Round each edge once in device pixels. Inferring scale from a
+        // rounded width introduces an error on the other axis at odd sizes.
+        let left = origin.x - outer.left;
+        let top = origin.y - outer.top;
+        let x0 = bounds.x() as f64 + tx;
+        let y0 = bounds.y() as f64 + ty;
+        let x = left + (x0 * scale).round() as i32;
+        let y = top + (y0 * scale).round() as i32;
+        let right = left + (((x0 + bounds.width() as f64) * scale).round() as i32)
+            .min(client.right - client.left);
+        let bottom = top + (((y0 + bounds.height() as f64) * scale).round() as i32)
+            .min(client.bottom - client.top);
+        if right <= x || bottom <= y {
+            return;
+        }
+        let diameter = (24.0 * scale).round() as i32;
         let key = (x, y, right, bottom, diameter);
         if last.get() == Some(key) {
             return;
@@ -227,7 +236,7 @@ fn clip(
             // On success Windows owns the region. Do not delete it.
             last.set(Some(key));
             if widget.is::<gtk4::Window>() {
-                crate::window_shadow_win::update(window, !square, scale, [x, y, right + 1, bottom + 1]);
+                crate::window_shadow_win::update(window, true, scale, [x, y, right + 1, bottom + 1]);
             }
         }
     }
