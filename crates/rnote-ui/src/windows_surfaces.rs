@@ -42,6 +42,7 @@ unsafe extern "system" {
         width: i32,
         height: i32,
     ) -> Handle;
+    fn GetRgnBox(region: Handle, bounds: *mut Rect) -> i32;
     fn DeleteObject(object: Handle) -> i32;
 }
 
@@ -226,6 +227,15 @@ fn clip(
         if region.is_null() {
             return;
         }
+        // CreateRoundRectRgn's far coordinates are not the actual extents
+        // of the rasterized shape. Measure it before SetWindowRgn takes
+        // ownership, otherwise desktop pixels can show before the shadow.
+        let mut visible = Rect::default();
+        let shadow_bounds = if widget.is::<gtk4::Window>() && GetRgnBox(region, &mut visible) > 1 {
+            [visible.left, visible.top, visible.right, visible.bottom]
+        } else {
+            [x, y, right, bottom]
+        };
         let result = SetWindowRgn(window, region, 1);
         if std::env::var_os("RNOTE_TRACE_WINDOWS_REGIONS").is_some() {
             eprintln!("Native region: hwnd={window:?}, bounds={key:?}, result={result}");
@@ -236,7 +246,7 @@ fn clip(
             // On success Windows owns the region. Do not delete it.
             last.set(Some(key));
             if widget.is::<gtk4::Window>() {
-                crate::window_shadow_win::update(window, true, scale, [x, y, right + 1, bottom + 1]);
+                crate::window_shadow_win::update(window, true, scale, shadow_bounds);
             }
         }
     }

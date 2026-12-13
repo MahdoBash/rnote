@@ -43,6 +43,7 @@ public static class WindowRegionCheck {
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
     [DllImport("gdi32.dll")] public static extern bool PtInRegion(IntPtr h, int x, int y);
+    [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr w, out Rect box);
     [DllImport("user32.dll")] public static extern int GetWindowRgn(IntPtr w, IntPtr r);
 }
 '@
@@ -68,6 +69,27 @@ Write-Output "Native click-through shadow passed"
 Add-Type -AssemblyName System.Drawing
 $rect = New-Object WindowRegionCheck+Rect
 [void][WindowRegionCheck]::GetWindowRect([IntPtr]$WindowHandle, [ref]$rect)
+# A one-pixel mismatch leaves a sliver of desktop between the app and shadow.
+function Test-ShadowBounds([IntPtr]$owner) {
+    $outer = New-Object WindowRegionCheck+Rect
+    $visible = New-Object WindowRegionCheck+Rect
+    $frame = New-Object WindowRegionCheck+Rect
+    $decoration = [WindowRegionCheck]::FindShadow($owner)
+    if (-not [WindowRegionCheck]::GetWindowRect($owner, [ref]$outer) -or
+        -not [WindowRegionCheck]::GetWindowRect($decoration, [ref]$frame) -or
+        [WindowRegionCheck]::GetWindowRgnBox($owner, [ref]$visible) -le 1) {
+        throw "Unable to measure window and shadow"
+    }
+    $left = $outer.Left + $visible.Left - $frame.Left
+    $right = $frame.Right - $outer.Left - $visible.Right
+    $top = $outer.Top + $visible.Top - $frame.Top
+    $bottom = $frame.Bottom - $outer.Top - $visible.Bottom
+    Write-Output "Native shadow margins in pixels $left $right $top $bottom"
+    if ($left -le 0 -or $right -ne $left -or $top -ne $left -or $bottom -ne $left) {
+        throw "Shadow margins differ on the measured window edges"
+    }
+}
+Test-ShadowBounds ([IntPtr]$WindowHandle)
 $x = [Math]::Max(0, $rect.Left - 20)
 $y = [Math]::Max(0, $rect.Top - 20)
 $bitmap = New-Object System.Drawing.Bitmap(($rect.Right - $x + 20), ($rect.Bottom - $y + 20))
@@ -118,6 +140,7 @@ try {
                 [WindowRegionCheck]::FindShadow($hwnd) -ne [IntPtr]::Zero) { break }
         }
         if ($i -eq 50) { throw "Restore did not bring back the rounded window and shadow" }
+        Test-ShadowBounds $hwnd
         Write-Output "Full work area, unclipped maximized window and restore passed ($iteration)"
     }
 } finally { [void][WindowRegionCheck]::DeleteObject($region) }
