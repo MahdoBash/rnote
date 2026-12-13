@@ -240,11 +240,40 @@ def sidebar_icon(icon):
     adb("shell", "input", "tap", str(x), str(y))
 
 
+def dismiss_stylus_tutorial():
+    # Fresh Google APIs images can put Gboard's first-use lesson in front of
+    # the notebook. Its training field would receive the injected keystrokes.
+    time.sleep(1.4)
+    path = "/sdcard/rnote-keyboard.xml"
+    adb("shell", "uiautomator", "dump", path)
+    doc = adb("exec-out", "cat", path)
+    if doc.lstrip().startswith("<"):
+        (results / "keyboard.xml").write_text(doc)
+        nodes = list(ET.fromstring(doc).iter("node"))
+        if any("try out your stylus" in n.get("text", "").lower() for n in nodes):
+            cancel = next(n for n in nodes if n.get("text", "").lower() == "cancel")
+            tap(cancel.attrib)
+            time.sleep(0.6)
+            return
+    # Some IME windows are excluded from accessibility dumps. Verify the
+    # tutorial's heading in the screenshot before tapping its Cancel button.
+    screen = adb("exec-out", "screencap", "-p", binary=True)
+    with Image.open(io.BytesIO(screen)) as image:
+        heading = image.crop((305, 1090, 975, 1182))
+    data = io.BytesIO()
+    heading.save(data, "PNG")
+    text = subprocess.check_output(["tesseract", "stdin", "stdout", "--psm", "7"],
+                                   input=data.getvalue(), stderr=subprocess.DEVNULL).decode()
+    if "try out your stylus" in text.lower():
+        adb("shell", "input", "tap", "820", "1690")
+        time.sleep(0.6)
+
+
 def formatted_text(remote):
     adb("shell", "input", "tap", "545", "1686")
     time.sleep(0.4)
     adb("shell", "input", "stylus", "tap", "480", "670")
-    time.sleep(0.5)
+    dismiss_stylus_tutorial()
     adb("shell", "input", "text", "AndroidNotebook")
     key("KEYCODE_CTRL_LEFT", "KEYCODE_A")
     time.sleep(0.4)
