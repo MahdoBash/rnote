@@ -269,6 +269,8 @@ impl RnAppWindow {
         self.setup_icon_theme();
         self.setup_actions();
         self.setup_action_accels();
+        #[cfg(windows)]
+        crate::find::install(self);
 
         if !self.app().settings_schema_found() {
             // Display an error toast if settings schema could not be found
@@ -347,6 +349,8 @@ impl RnAppWindow {
             self.refresh_ui();
         }
         if widget_flags.store_modified {
+            #[cfg(windows)]
+            canvas.invalidate_find();
             canvas.set_unsaved_changes(true);
             canvas.set_empty(false);
         }

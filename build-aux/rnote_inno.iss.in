@@ -56,6 +56,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 #endif
 
 [Files]
+Source: "{#meson_source_root}\search-bin\*"; DestDir: "{app}\bin\search"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; DLLs
 ; First, the required dlls must be copied into <meson_build_root>/dlls/. Check the windows build instructions for a command to do that.
 Source: "{#meson_build_root}\dlls\*.dll"; DestDir: "{app}\bin"; Flags: ignoreversion

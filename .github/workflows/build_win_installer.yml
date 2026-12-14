@@ -74,10 +74,19 @@ jobs:
       - name: Prerequisites
         run: |
           just ci=true prerequisites-win
-          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-openssl
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-tesseract-ocr
+
+      - name: Build Windows Ink reader and fetch offline OCR models
+        shell: pwsh
+        run: ./build-aux/build-search.ps1
+
+      - name: Bundle OCR runtime
+        run: bash build-aux/package-search.sh
 
       - name: Test page navigation and native Windows UI
         run: |
+          rustc --edition 2024 --test crates/rnote-ui/src/find/matching.rs -o find-tests.exe
+          ./find-tests.exe
           rustc --edition 2024 --test build-aux/page-indicator-tests.rs -o page-indicator-tests.exe
           ./page-indicator-tests.exe
           rustc --edition 2024 --test crates/rnote-ui/src/canvaswrapper/rotationsnap.rs -o rotation-snap-tests.exe
@@ -146,6 +155,19 @@ jobs:
       - name: Compare Windows touch scrolling with GTK
         shell: pwsh
         run: ./build-aux/check-touch-scroll.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
+
+      - name: Search typed notes, ink and scanned pages
+        shell: pwsh
+        run: ./build-aux/check-search.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
+
+      - name: Upload search diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: search-check
+          path: |
+            search-test.txt
+            search-*.png
 
       - name: Upload touch diagnostics
         if: always()

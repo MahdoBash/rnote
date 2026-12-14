@@ -61,6 +61,10 @@ mod imp {
 
     #[derive(Debug)]
     pub(crate) struct RnCanvas {
+        #[cfg(windows)]
+        pub(crate) find_revision: Cell<u64>,
+        #[cfg(windows)]
+        pub(crate) find_mark: Cell<Option<[f64;4]>>,
         pub(super) id: Uuid,
         pub(super) timestamp: DateTime<Utc>,
         pub(super) connections: RefCell<Connections>,
@@ -159,6 +163,10 @@ mod imp {
             let engine = Engine::default();
 
             Self {
+                #[cfg(windows)]
+                find_revision: Cell::default(),
+                #[cfg(windows)]
+                find_mark: Cell::default(),
                 id: Uuid::new_v4(),
                 timestamp: chrono::Utc::now(),
                 connections: RefCell::new(Connections::default()),
@@ -498,6 +506,19 @@ mod imp {
                     .borrow()
                     .draw_to_gtk_snapshot(snapshot, obj.bounds())?;
 
+                // Highlight in document space. It follows the camera and is
+                // never inserted in the store, undo history, or exported pages.
+                #[cfg(windows)]
+                if let Some([l,t,r,b]) = self.find_mark.get() {
+                    let engine = self.engine.borrow();
+                    let pad = 3.0/engine.camera.total_zoom();
+                    snapshot.save();
+                    snapshot.transform(Some(&engine.camera.transform_for_gtk_snapshot()));
+                    let rect = graphene::Rect::new((l-pad) as f32,(t-pad) as f32,
+                        (r-l+2.*pad) as f32,(b-t+2.*pad) as f32);
+                    snapshot.append_color(&gdk::RGBA::new(1.,0.68,0.,0.45), &rect);
+                    snapshot.restore();
+                }
                 // pop the clip
                 snapshot.pop();
                 Ok(())
@@ -957,6 +978,13 @@ impl RnCanvas {
 
     pub(crate) fn widget_size(&self) -> Vector2 {
         Vector2::new(self.width() as f64, self.height() as f64)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn invalidate_find(&self) {
+        let revision = &self.imp().find_revision;
+        revision.set(revision.get().wrapping_add(1));
+        self.imp().find_mark.set(None);
     }
 
     /// Immutable borrow of the engine.

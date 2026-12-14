@@ -20,6 +20,8 @@ pub(crate) mod contextmenu;
 pub(crate) mod dialogs;
 pub(crate) mod env;
 pub(crate) mod filetype;
+#[cfg(windows)]
+mod find;
 pub(crate) mod globals;
 pub(crate) mod groupediconpicker;
 pub(crate) mod iconpicker;
