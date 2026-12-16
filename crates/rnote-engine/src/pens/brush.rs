@@ -202,7 +202,7 @@ impl PenBehaviour for Brush {
                 ) {
                     #[cfg(feature = "ui")]
                     {
-                        if engine_view.config.pens_config.brush_config.style == BrushStyle::Marker {
+                        if engine_view.config.pens_config.brush_config.style.uses_highlighter_layer() {
                             play_marker_sound(engine_view);
                         } else {
                             trigger_brush_sound(engine_view);
@@ -339,8 +339,7 @@ impl PenBehaviour for Brush {
                     BuilderProgress::InProgress => {
                         #[cfg(feature = "ui")]
                         {
-                            if engine_view.config.pens_config.brush_config.style
-                                != BrushStyle::Marker
+                            if !engine_view.config.pens_config.brush_config.style.uses_highlighter_layer()
                             {
                                 trigger_brush_sound(engine_view);
                             }
@@ -351,8 +350,7 @@ impl PenBehaviour for Brush {
                     BuilderProgress::EmitContinue(segments) => {
                         #[cfg(feature = "ui")]
                         {
-                            if engine_view.config.pens_config.brush_config.style
-                                != BrushStyle::Marker
+                            if !engine_view.config.pens_config.brush_config.style.uses_highlighter_layer()
                             {
                                 trigger_brush_sound(engine_view);
                             }
@@ -487,7 +485,7 @@ impl DrawableOnDoc for Brush {
                 ..
             } => {
                 match engine_view.config.pens_config.brush_config.style {
-                    BrushStyle::Marker => {
+                    BrushStyle::Marker | BrushStyle::Highlight => {
                         // Don't draw the marker, as the pen would render on top of other strokes, while the stroke itself would render underneath them.
                     }
                     BrushStyle::Solid | BrushStyle::Textured => {
@@ -595,6 +593,10 @@ impl Brush {
             .brush_config
             .style_for_current_options();
 
+        // Keep the underlying line readable while the pen is still down.
+        if engine_view.config.pens_config.brush_config.style == BrushStyle::Highlight {
+            return style;
+        }
         if let Some(mut stroke_color) = style.stroke_color() {
             stroke_color.a = 1.0;
             style.set_stroke_color(stroke_color);
@@ -664,7 +666,7 @@ mod held_shape_render_tests {
 
     #[test]
     fn preview_survives_pen_jitter_and_lift_and_undoes_as_one_stroke() {
-        for style in [BrushStyle::Solid, BrushStyle::Marker, BrushStyle::Textured] {
+        for style in [BrushStyle::Solid, BrushStyle::Marker, BrushStyle::Textured, BrushStyle::Highlight] {
             let mut engine = crate::Engine::default();
             engine.config.write().pens_config.brush_config.style = style;
             let start = Instant::now() - Duration::from_millis(1000);
@@ -684,6 +686,45 @@ mod held_shape_render_tests {
             assert!(engine.store.stroke_keys_unordered().is_empty());
             engine.redo(Instant::now());
             assert!(is_closed_rectangle(&engine,key));
+        }
+    }
+
+    #[test]
+    fn highlight_has_independent_settings_and_stays_translucent() {
+        use crate::pens::pensconfig::BrushConfig;
+        use crate::store::chrono_comp::StrokeLayer;
+        use rnote_compose::style::PressureCurve;
+        let mut cfg: BrushConfig = serde_json::from_str(r#"{"style":"solid"}"#).unwrap();
+        assert_eq!(cfg.style, BrushStyle::Solid);
+        let original = cfg.style_for_current_options().stroke_color().unwrap();
+        cfg.style = BrushStyle::Highlight;
+        assert_eq!(cfg.layer_for_current_options(), StrokeLayer::Highlighter);
+        let Style::Smooth(opt) = cfg.style_for_current_options() else {panic!()};
+        assert!(matches!(opt.pressure_curve, PressureCurve::Const));
+        assert_eq!(opt.stroke_width, 22.0);
+        let yellow = opt.stroke_color.unwrap();
+        assert!(yellow.r > 0.9 && yellow.g > 0.8 && yellow.b < 0.1);
+        assert_eq!(yellow.a, 0.5);
+        cfg.highlight_options.stroke_width = 31.0;
+        cfg.highlight_options.stroke_color.a = 0.6;
+        let mut cfg: BrushConfig = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(cfg.style, BrushStyle::Highlight);
+        for _ in 0..2 {
+            let rendered = cfg.style_for_current_options();
+            assert_eq!(rendered.stroke_width(), 31.0);
+            assert_eq!(rendered.stroke_color().unwrap().a, 0.3);
+        }
+        cfg.style = BrushStyle::Solid;
+        assert_eq!(cfg.style_for_current_options().stroke_color().unwrap().a, original.a);
+        let mut engine = crate::Engine::default();
+        engine.config.write().pens_config.brush_config.style = BrushStyle::Highlight;
+        let start = Instant::now();
+        contact(&mut engine, (35.,50.), false, start);
+        let key = engine.store.stroke_keys_unordered()[0];
+        for release in [false,true] {
+            contact(&mut engine,(220.,50.),release,Instant::now());
+            let Some(Stroke::BrushStroke(stroke)) = engine.store.get_stroke_ref(key) else {panic!()};
+            assert_eq!(stroke.style.stroke_color().unwrap().a, 0.5);
         }
     }
 

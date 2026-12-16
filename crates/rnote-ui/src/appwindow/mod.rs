@@ -850,6 +850,13 @@ impl RnAppWindow {
 
                     let style = self.engine_config().read().pens_config.brush_config.style;
                     match style {
+                        BrushStyle::Highlight => {
+                            let tint = self.engine_config().read().pens_config.brush_config
+                                .highlight_options.stroke_color;
+                            let picker = self.overlays().colorpicker();
+                            picker.select_stroke_pad();
+                            picker.set_stroke_color(gdk::RGBA::from_compose_color(tint));
+                        }
                         BrushStyle::Marker => {
                             let stroke_color = self
                                 .engine_config()

@@ -674,6 +674,10 @@ impl RnColorPicker {
         }
     }
 
+    pub(crate) fn select_stroke_pad(&self) {
+        self.imp().stroke_color_pad.set_active(true);
+    }
+
     pub(crate) fn deselect_setters(&self) {
         let imp = self.imp();
 

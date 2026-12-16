@@ -9,6 +9,7 @@ use num_traits::cast::ToPrimitive;
 use rnote_compose::builders::PenPathBuilderType;
 use rnote_compose::style::PressureCurve;
 use rnote_compose::style::textured::{TexturedDotsDistribution, TexturedOptions};
+use rnote_engine::ext::GdkRGBAExt;
 use rnote_engine::pens::pensconfig::BrushConfig;
 use rnote_engine::pens::pensconfig::brushconfig::{BrushStyle, SolidOptions};
 
@@ -28,6 +29,8 @@ mod imp {
         pub(crate) brushstyle_solid_toggle: TemplateChild<ToggleButton>,
         #[template_child]
         pub(crate) brushstyle_marker_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
+        pub(crate) brushstyle_highlight_toggle: TemplateChild<ToggleButton>,
         #[template_child]
         pub(crate) brushstyle_textured_toggle: TemplateChild<ToggleButton>,
         #[template_child]
@@ -85,6 +88,7 @@ mod imp {
             for toggle in [
                 &*self.brushstyle_solid_toggle,
                 &*self.brushstyle_marker_toggle,
+                &*self.brushstyle_highlight_toggle,
                 &*self.brushstyle_textured_toggle,
             ] {
                 toggle.connect_toggled(clone!(
@@ -134,6 +138,7 @@ impl RnBrushPage {
 
     fn update_brush_style_icon(&self) {
         let icon = match self.brush_style().unwrap_or(BrushStyle::Solid) {
+            BrushStyle::Highlight => "pen-brush-style-highlight-symbolic",
             BrushStyle::Marker => "pen-brush-style-marker-symbolic",
             BrushStyle::Solid => "pen-brush-style-solid-symbolic",
             BrushStyle::Textured => "pen-brush-style-textured-symbolic",
@@ -144,6 +149,8 @@ impl RnBrushPage {
     pub(crate) fn brush_style(&self) -> Option<BrushStyle> {
         if self.imp().brushstyle_marker_toggle.is_active() {
             Some(BrushStyle::Marker)
+        } else if self.imp().brushstyle_highlight_toggle.is_active() {
+            Some(BrushStyle::Highlight)
         } else if self.imp().brushstyle_solid_toggle.is_active() {
             Some(BrushStyle::Solid)
         } else if self.imp().brushstyle_textured_toggle.is_active() {
@@ -155,6 +162,7 @@ impl RnBrushPage {
 
     pub(crate) fn set_brush_style(&self, brush_style: BrushStyle) {
         match brush_style {
+            BrushStyle::Highlight => self.imp().brushstyle_highlight_toggle.set_active(true),
             BrushStyle::Marker => self.imp().brushstyle_marker_toggle.set_active(true),
             BrushStyle::Solid => self.imp().brushstyle_solid_toggle.set_active(true),
             BrushStyle::Textured => self.imp().brushstyle_textured_toggle.set_active(true),
@@ -162,51 +170,28 @@ impl RnBrushPage {
     }
 
     fn apply_brush_style_selection(&self, appwindow: &RnAppWindow, brush_style: BrushStyle) {
-        appwindow
-            .engine_config()
-            .write()
-            .pens_config
-            .brush_config
-            .style = brush_style;
+        let (old_style, width, color) = {
+            let config = appwindow.engine_config();
+            let mut config = config.write();
+            let brush = &mut config.pens_config.brush_config;
+            let old = std::mem::replace(&mut brush.style, brush_style);
+            let (width, color) = match brush_style {
+                BrushStyle::Highlight => (brush.highlight_options.stroke_width, Some(brush.highlight_options.stroke_color)),
+                BrushStyle::Marker => (brush.marker_options.stroke_width, brush.marker_options.stroke_color),
+                BrushStyle::Solid => (brush.solid_options.stroke_width, brush.solid_options.stroke_color),
+                BrushStyle::Textured => (brush.textured_options.stroke_width, brush.textured_options.stroke_color),
+            };
+            (old, width, color)
+        };
         self.stroke_width_picker().deselect_setters();
-
-        match brush_style {
-            BrushStyle::Marker => {
-                let stroke_width = appwindow
-                    .engine_config()
-                    .read()
-                    .pens_config
-                    .brush_config
-                    .marker_options
-                    .stroke_width;
-                self.imp()
-                    .stroke_width_picker
-                    .set_stroke_width(stroke_width);
-            }
-            BrushStyle::Solid => {
-                let stroke_width = appwindow
-                    .engine_config()
-                    .read()
-                    .pens_config
-                    .brush_config
-                    .solid_options
-                    .stroke_width;
-                self.imp()
-                    .stroke_width_picker
-                    .set_stroke_width(stroke_width);
-            }
-            BrushStyle::Textured => {
-                let stroke_width = appwindow
-                    .engine_config()
-                    .read()
-                    .pens_config
-                    .brush_config
-                    .textured_options
-                    .stroke_width;
-                self.imp()
-                    .stroke_width_picker
-                    .set_stroke_width(stroke_width);
-            }
+        self.stroke_width_picker().set_stroke_width(width);
+        if old_style != brush_style && [old_style, brush_style].contains(&BrushStyle::Highlight) {
+            let picker = appwindow.overlays().colorpicker();
+            picker.select_stroke_pad();
+            picker.deselect_setters();
+            picker.set_stroke_color(gtk4::gdk::RGBA::from_compose_color(
+                color.unwrap_or(rnote_compose::Color::TRANSPARENT),
+            ));
         }
     }
 
@@ -306,6 +291,10 @@ impl RnBrushPage {
                         .style;
 
                     match brush_style {
+                        BrushStyle::Highlight => {
+                            appwindow.engine_config().write().pens_config.brush_config
+                                .highlight_options.stroke_width = stroke_width;
+                        }
                         BrushStyle::Marker => {
                             appwindow
                                 .engine_config()
@@ -339,59 +328,24 @@ impl RnBrushPage {
         );
 
         // Style
-        imp.brushstyle_marker_toggle.connect_toggled(clone!(
-            #[weak(rename_to=brushpage)]
-            self,
-            #[weak]
-            appwindow,
-            move |toggle| {
-                if !toggle.is_active() {
-                    return;
+        for toggle in [
+            &*imp.brushstyle_marker_toggle,
+            &*imp.brushstyle_solid_toggle,
+            &*imp.brushstyle_textured_toggle,
+            &*imp.brushstyle_highlight_toggle,
+        ] {
+            toggle.connect_toggled(clone!(
+                #[weak(rename_to=brushpage)]
+                self,
+                #[weak]
+                appwindow,
+                move |toggle| {
+                    if toggle.is_active() && let Some(style) = brushpage.brush_style() {
+                        brushpage.apply_brush_style_selection(&appwindow, style);
+                    }
                 }
-
-                let Some(brush_style) = brushpage.brush_style() else {
-                    return;
-                };
-
-                brushpage.apply_brush_style_selection(&appwindow, brush_style);
-            }
-        ));
-
-        imp.brushstyle_solid_toggle.connect_toggled(clone!(
-            #[weak(rename_to=brushpage)]
-            self,
-            #[weak]
-            appwindow,
-            move |toggle| {
-                if !toggle.is_active() {
-                    return;
-                }
-
-                let Some(brush_style) = brushpage.brush_style() else {
-                    return;
-                };
-
-                brushpage.apply_brush_style_selection(&appwindow, brush_style);
-            }
-        ));
-
-        imp.brushstyle_textured_toggle.connect_toggled(clone!(
-            #[weak(rename_to=brushpage)]
-            self,
-            #[weak]
-            appwindow,
-            move |toggle| {
-                if !toggle.is_active() {
-                    return;
-                }
-
-                let Some(brush_style) = brushpage.brush_style() else {
-                    return;
-                };
-
-                brushpage.apply_brush_style_selection(&appwindow, brush_style);
-            }
-        ));
+            ));
+        }
 
         // Builder type
         imp.brush_buildertype_listbox.connect_row_selected(clone!(
@@ -494,6 +448,9 @@ impl RnBrushPage {
         self.set_buildertype(brush_config.builder_type);
 
         match brush_config.style {
+            BrushStyle::Highlight => {
+                imp.stroke_width_picker.set_stroke_width(brush_config.highlight_options.stroke_width);
+            }
             BrushStyle::Marker => {
                 imp.stroke_width_picker
                     .set_stroke_width(brush_config.marker_options.stroke_width);

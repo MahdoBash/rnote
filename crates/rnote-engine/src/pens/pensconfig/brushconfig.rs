@@ -27,6 +27,32 @@ pub enum BrushStyle {
     Solid,
     #[serde(rename = "textured")]
     Textured,
+    #[serde(rename = "highlight")]
+    Highlight,
+}
+
+impl BrushStyle {
+    pub(crate) fn uses_highlighter_layer(self) -> bool {
+        matches!(self, Self::Marker | Self::Highlight)
+    }
+}
+
+/// Keep the chosen tint independent of the writing tools. Apply transparency
+/// only on the generated stroke, so switching tools never compounds it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HighlightOptions {
+    pub stroke_width: f64,
+    pub stroke_color: rnote_compose::Color,
+}
+
+impl Default for HighlightOptions {
+    fn default() -> Self {
+        Self {
+            stroke_width: 22.0,
+            stroke_color: rnote_compose::Color { r: 1.0, g: 0.92, b: 0.05, a: 1.0 },
+        }
+    }
 }
 
 impl Default for BrushStyle {
@@ -110,6 +136,7 @@ pub struct BrushConfig {
     pub solid_options: SolidOptions,
     #[serde(rename = "textured_options")]
     pub textured_options: TexturedOptions,
+    pub highlight_options: HighlightOptions,
 }
 
 impl BrushConfig {
@@ -117,9 +144,10 @@ impl BrushConfig {
     pub const STROKE_WIDTH_MAX: f64 = 500.0;
 
     pub(crate) fn layer_for_current_options(&self) -> StrokeLayer {
-        match &self.style {
-            BrushStyle::Marker => StrokeLayer::Highlighter,
-            BrushStyle::Solid | BrushStyle::Textured => StrokeLayer::UserLayer(0),
+        if self.style.uses_highlighter_layer() {
+            StrokeLayer::Highlighter
+        } else {
+            StrokeLayer::UserLayer(0)
         }
     }
 
@@ -131,6 +159,18 @@ impl BrushConfig {
 
     pub(crate) fn style_for_current_options(&self) -> Style {
         match &self.style {
+            BrushStyle::Highlight => {
+                let mut color = self.highlight_options.stroke_color;
+                color.a *= 0.5;
+                let mut options = SmoothOptions {
+                    stroke_color: Some(color),
+                    stroke_width: self.highlight_options.stroke_width,
+                    pressure_curve: PressureCurve::Const,
+                    ..Default::default()
+                };
+                options.update_piet_stroke_style();
+                Style::Smooth(options)
+            }
             BrushStyle::Marker => {
                 let MarkerOptions(options) = self.marker_options.clone();
 

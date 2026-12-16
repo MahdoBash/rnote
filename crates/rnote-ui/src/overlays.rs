@@ -167,6 +167,18 @@ impl RnOverlays {
                     let stroke_color = colorpicker.stroke_color().into_compose_color();
                     let current_pen_style = canvas.engine_ref().current_pen_style_w_override();
 
+                    // Highlight has its own tint. Do not recolor handwriting,
+                    // shapes or Typewriter text when changing this swatch.
+                    if matches!(current_pen_style, PenStyle::Brush) {
+                        use rnote_engine::pens::pensconfig::brushconfig::BrushStyle;
+                        let config = appwindow.engine_config();
+                        let mut config = config.write();
+                        let brush = &mut config.pens_config.brush_config;
+                        if brush.style == BrushStyle::Highlight {
+                            brush.highlight_options.stroke_color = stroke_color;
+                            return;
+                        }
+                    }
                     match current_pen_style {
                         PenStyle::Typewriter => {
                             let widget_flags = canvas.engine_mut().text_change_color(stroke_color);

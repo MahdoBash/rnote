@@ -210,6 +210,7 @@ rnote_ui_gresources_icons_files = files(
     'icons/scalable/actions/mouse-button-primary-symbolic.svg',
     'icons/scalable/actions/mouse-button-secondary-symbolic.svg',
     'icons/scalable/actions/pen-brush-style-marker-symbolic.svg',
+    'icons/scalable/actions/pen-brush-style-highlight-symbolic.svg',
     'icons/scalable/actions/pen-brush-style-solid-symbolic.svg',
     'icons/scalable/actions/pen-brush-style-textured-symbolic.svg',
     'icons/scalable/actions/pen-brush-symbolic.svg',

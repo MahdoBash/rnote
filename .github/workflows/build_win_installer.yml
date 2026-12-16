@@ -160,6 +160,19 @@ jobs:
         shell: pwsh
         run: ./build-aux/check-search.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
 
+      - name: Exercise the Highlight brush and switch back to Solid
+        shell: pwsh
+        run: ./build-aux/check-highlight.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
+
+      - name: Upload brush checks
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: brush-check
+          path: |
+            brush-test.txt
+            brush-*.png
+
       - name: Upload search diagnostics
         if: always()
         uses: actions/upload-artifact@v7
