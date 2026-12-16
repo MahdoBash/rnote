@@ -58,6 +58,8 @@ try {
     $app.Refresh()
     $rect=[HighlightUI]::Place($app.MainWindowHandle)
     Capture-Brush 'start'
+    # Existing handwriting must remain visible under a highlighter pass.
+    [HighlightUI]::Draw(($rect.Left+392),($rect.Top+306),120)
     [HighlightUI]::Draw(($rect.Left+50),($rect.Top+150),0)
     Capture-Brush 'styles'
     $popup=[HighlightUI]::Popup($app.Id)
@@ -75,16 +77,18 @@ try {
     $bm=[Drawing.Bitmap]::new((Join-Path $pwd "brush-after.png"))
     $yellow=0
     $dark=0
+    $under=0
     for($x=355;$x -lt 520;$x++) {
         for($y=280;$y -lt 400;$y++) {
             $p=$bm.GetPixel($x,$y)
             if($p.R -gt 220 -and $p.G -gt 190 -and $p.B -gt 70 -and $p.B -lt 195){$yellow++}
             if($p.R -lt 130 -and $p.B -lt 130 -and $y -gt 355){$dark++}
+            if($p.R -lt 130 -and $p.B -lt 130 -and $y -ge 302 -and $y -le 310){$under++}
         }
     }
     $bm.Dispose()
-    Write-Output "Observed $yellow translucent yellow pixels and $dark dark pen pixels"
-    if ($yellow -lt 650 -or $dark -lt 45) {throw 'Missing highlight or original pen'}
+    Write-Output "Observed $yellow translucent yellow pixels, $under dark pixels under the highlight and $dark dark pen pixels"
+    if ($yellow -lt 650 -or $under -lt 35 -or $dark -lt 45) {throw 'Missing highlight or original pen'}
 } finally {
     if (!$app.HasExited) { Stop-Process -Id $app.Id }
     Get-Content $log | Select-Object -Last 12
