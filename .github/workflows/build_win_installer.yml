@@ -160,9 +160,12 @@ jobs:
         shell: pwsh
         run: ./build-aux/check-search.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
 
-      - name: Exercise the Highlight brush and switch back to Solid
+      - name: Verify brush colors on white and black paper
         shell: pwsh
-        run: ./build-aux/check-highlight.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
+        run: |
+          python build-aux/black-paper-fixture.py
+          if ($LASTEXITCODE) { throw "Black paper fixture failed" }
+          ./build-aux/check-highlight.ps1 -Executable "$env:RUNNER_TEMP/RnoteSmoke/bin/rnote.exe"
 
       - name: Upload brush checks
         if: always()

@@ -38,23 +38,3 @@ for idx,line in enumerate(lines):
 snap["document"].update(x=0,y=0,width=793.701,height=2245.04)
 snap["camera"].update(offset=[-80,-35],zoom=0.7)
 Path("SearchTest.rnote").write_bytes(gzip.compress(json.dumps(note).encode()))
-
-# A saved black sheet with a translucent highlight, a marker and solid ink.
-snap["document"]["config"]["background"]["color"] = dict(r=0,g=0,b=0,a=1)
-snap["stroke_components"] = [strokes[0]]
-snap["chrono_components"] = [layers[0]]
-for idx,(rgb,alpha,layer_name) in enumerate([
-        ((1,0.92,0.05),0.5,"highlighter"),
-        ((1,0,0),1,"highlighter"),
-        ((0,1,0),1,{"user_layer":0})]):
-    item = copy.deepcopy(strokes[ink])
-    brush = item["value"]["brushstroke"]
-    r,g,b = rgb
-    brush["style"]["smooth"].update(stroke_width=30,stroke_color=dict(r=r,g=g,b=b,a=alpha))
-    y = 280+idx*65
-    brush["path"] = dict(start=pt(120,y-340),segments=[dict(lineto=dict(end=pt(500,y-340)))])
-    snap["stroke_components"].append(item)
-    layer = copy.deepcopy(layers[ink])
-    layer["value"].update(layer=layer_name,t=100+idx)
-    snap["chrono_components"].append(layer)
-Path("BlackPaper.rnote").write_bytes(gzip.compress(json.dumps(note).encode()))
