@@ -93,3 +93,28 @@ try {
     if (!$app.HasExited) { Stop-Process -Id $app.Id }
     Get-Content $log | Select-Object -Last 12
 }
+
+# Reopen existing strokes so the test also covers documents saved before the fix.
+$app=Start-Process $Executable -ArgumentList (Resolve-Path BlackPaper.rnote).Path -PassThru
+try {
+    Start-Sleep -Seconds 9
+    $app.Refresh()
+    $rect=[HighlightUI]::Place($app.MainWindowHandle)
+    Capture-Brush 'black'
+    $bm=[Drawing.Bitmap]::new((Join-Path $pwd "brush-black.png"))
+    $yellow=$red=$green=$black=0
+    for($x=100;$x -lt 840;$x+=2) {
+        for($y=130;$y -lt 620;$y+=2) {
+            $p=$bm.GetPixel($x,$y)
+            if ($p.R -gt 90 -and $p.R -lt 165 -and $p.G -gt 75 -and $p.B -lt 35) {$yellow++}
+            if ($p.R -gt 195 -and $p.G -lt 40 -and $p.B -lt 40) {$red++}
+            if ($p.R -lt 40 -and $p.G -gt 195 -and $p.B -lt 40) {$green++}
+            if ($p.R + $p.G + $p.B -lt 10) {$black++}
+        }
+    }
+    $bm.Dispose()
+    Write-Output "Black paper pixels $black, yellow $yellow, red $red, green $green"
+    if ($black -lt 5000 -or $yellow -lt 200 -or $red -lt 200 -or $green -lt 200) {throw 'Missing ink on black paper'}
+} finally {
+    if (!$app.HasExited) { Stop-Process -Id $app.Id }
+}

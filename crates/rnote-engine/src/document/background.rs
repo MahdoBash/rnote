@@ -361,6 +361,17 @@ impl Default for Background {
 }
 
 impl Background {
+    /// Multiply loses every tint on black paper. Screen preserves light ink
+    /// on dark paper. Keep the original blend over imported pages and images.
+    pub(crate) fn dark_paper(&self) -> bool {
+        self.color.luma() <= 0.5
+    }
+
+    pub(crate) fn screen_ink(&self, stroke: Aabb, images: &[Aabb]) -> bool {
+        use p2d::bounding_volume::BoundingVolume;
+        self.dark_paper() && !images.iter().any(|image| image.contains(&stroke))
+    }
+
     const LINE_WIDTH: f64 = 0.5;
     const DOTS_WIDTH: f64 = 1.5;
     const HEXAGON_HEIGHT: f64 = 2.0;

@@ -184,9 +184,26 @@ impl Engine {
         // push clip
         snapshot.push_clip(&graphene::Rect::from_p2d_aabb(doc_bounds));
 
-        // push blend mode for each highlighter stroke
-        for _ in highlighter_keys.iter() {
-            snapshot.push_blend(gtk4::gsk::BlendMode::Multiply);
+        use crate::strokes::Stroke;
+        use gtk4::gsk::BlendMode;
+        use rnote_compose::shapes::Shapeable;
+
+        let paper = &self.document.config.background;
+        let mut images = Vec::new();
+        if paper.dark_paper() && !highlighter_keys.is_empty() {
+            for &key in &non_highlighter_keys {
+                if let Some(stroke @ (Stroke::BitmapImage(_) | Stroke::VectorImage(_))) =
+                    self.store.get_stroke_ref(key)
+                {
+                    images.push(stroke.bounds());
+                }
+            }
+        }
+        // Blends are popped in drawing order, so push the last stroke first.
+        for &key in highlighter_keys.iter().rev() {
+            let screen = paper.dark_paper() && self.store.get_stroke_ref(key)
+                .is_some_and(|stroke| paper.screen_ink(stroke.bounds(), &images));
+            snapshot.push_blend(if screen { BlendMode::Screen } else { BlendMode::Multiply });
         }
 
         self.draw_background_to_gtk_snapshot(snapshot)?;

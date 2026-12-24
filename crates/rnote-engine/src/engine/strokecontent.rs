@@ -72,6 +72,11 @@ impl StrokeContent {
         self.bounds().map(|b| b.extents())
     }
 
+    fn screen_ink(&self, stroke: &LayeredStroke, images: &[Aabb], draw_background: bool, optimize_printing: bool) -> bool {
+        draw_background && !optimize_printing && self.background.as_ref()
+            .is_some_and(|paper| paper.screen_ink(stroke.stroke.bounds(), images))
+    }
+
     /// Generate a Svg from the content.
     ///
     /// Moves the bounds to mins: [0.0, 0.0], maxs: extents.
@@ -119,7 +124,7 @@ impl StrokeContent {
             // Barely any Svg renderer is able to display that construct, and the usvg simplification below is unable to preserve it,
             // which turns the exported Svg into a black/blank image in most applications.
             //
-            // To work around this, the highlighter strokes are drawn into a separate Svg and blended multiplicatively with the content
+            // To work around this, the highlighter strokes are drawn into a separate Svg and blended with the content
             // below through `mix-blend-mode`. This is widely supported instead and falls back to plain source-over compositing where it isn't.
 
             for stroke in highlighter_strokes {
@@ -145,8 +150,13 @@ impl StrokeContent {
                     .simplify()
                     .context("simplifying a highlighter stroke Svg fragment failed")?;
 
+                let blend = if self.screen_ink(stroke, &image_bounds, draw_background, optimize_printing) {
+                    "screen"
+                } else {
+                    "multiply"
+                };
                 svg.svg_data.push_str(&format!(
-                    "\n<g style=\"mix-blend-mode:multiply\">{}</g>",
+                    "\n<g style=\"mix-blend-mode:{blend}\">{}</g>",
                     fragment.svg_data
                 ));
             }
@@ -180,7 +190,7 @@ impl StrokeContent {
 
         cairo_cx.save()?;
         cairo_clip_bounds(cairo_cx, bounds);
-        cairo_cx.set_operator(cairo::Operator::Multiply);
+
 
         let image_bounds = self.image_bounds();
         for stroke in self
@@ -188,6 +198,11 @@ impl StrokeContent {
             .iter()
             .filter(|s| s.layer == StrokeLayer::Highlighter)
         {
+            cairo_cx.set_operator(if self.screen_ink(stroke, &image_bounds, draw_background, optimize_printing) {
+                cairo::Operator::Screen
+            } else {
+                cairo::Operator::Multiply
+            });
             Self::draw_layered_stroke_to_cairo(
                 stroke,
                 &image_bounds,
