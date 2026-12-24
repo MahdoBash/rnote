@@ -14,7 +14,7 @@ def pt(x, y):
     return dict(pos=[x,y],pressure=0.75)
 
 # A saved black sheet with a translucent highlight, a marker and solid ink.
-snap["document"]["config"]["background"]["color"] = dict(r=0,g=0,b=0,a=1)
+snap["document"]["config"]["background"].update(color=dict(r=0,g=0,b=0,a=1), pattern="none")
 snap["stroke_components"] = [strokes[0]]
 snap["chrono_components"] = [layers[0]]
 for idx,(rgb,alpha,layer_name) in enumerate([
