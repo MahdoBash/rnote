@@ -55,6 +55,8 @@ impl Default for RenderComponent {
 impl StrokeStore {
     /// Rebuild the slotmap with empty render components with the keys returned from the stroke components.
     pub(crate) fn rebuild_render_components_slotmap(&mut self) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         self.render_components = slotmap::SecondaryMap::new();
         self.stroke_components.keys().for_each(|key| {
             self.render_components
@@ -64,6 +66,8 @@ impl StrokeStore {
 
     /// Rebuild the render components slotmap while retaining the components for all currently stored strokes
     pub(crate) fn rebuild_retain_valid_keys_render_components(&mut self) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         self.render_components
             .retain(|k, _| self.stroke_components.contains_key(k));
         self.stroke_components.keys().for_each(|k| {
@@ -86,6 +90,8 @@ impl StrokeStore {
     }
 
     pub(crate) fn set_rendering_dirty(&mut self, key: StrokeKey) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         if let Some(render_comp) = self.render_components.get_mut(key) {
             render_comp.state = RenderCompState::Dirty;
         }
@@ -109,6 +115,8 @@ impl StrokeStore {
         viewport: Aabb,
         image_scale: f64,
     ) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         if let Some(stroke) = self.stroke_components.get(key)
             && let Some(render_comp) = self.render_components.get_mut(key)
         {
@@ -247,6 +255,8 @@ impl StrokeStore {
         viewport: Aabb,
         image_scale: f64,
     ) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         let keys = self.render_components.keys().collect::<Vec<StrokeKey>>();
 
         for key in keys {
@@ -322,6 +332,8 @@ impl StrokeStore {
 
     /// Clear all rendering for all strokes.
     pub(crate) fn clear_rendering(&mut self) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         for (_key, render_comp) in self.render_components.iter_mut() {
             #[cfg(feature = "ui")]
             {
@@ -402,6 +414,8 @@ impl StrokeStore {
         key: StrokeKey,
         images: GeneratedContentImages,
     ) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         if let Some(render_comp) = self.render_components.get_mut(key) {
             match images {
                 GeneratedContentImages::Partial { images, viewport } => {
@@ -458,6 +472,8 @@ impl StrokeStore {
         key: StrokeKey,
         images: GeneratedContentImages,
     ) {
+        #[cfg(feature = "ui")]
+        self.ink_frame.get_mut().unwrap().take();
         if let Some(render_comp) = self.render_components.get_mut(key) {
             match images {
                 GeneratedContentImages::Partial {
@@ -652,5 +668,70 @@ impl StrokeStore {
         }
 
         Ok(())
+    }
+}
+
+// Retain the immutable GTK nodes for completed ink for one pen contact.
+// The live stroke and highlighter blends stay outside the group.
+#[cfg(feature = "ui")]
+#[derive(Debug)]
+pub(super) struct InkFrame {
+    live: StrokeKey,
+    regular_live: bool,
+    viewport: Aabb,
+    chrono: u32,
+    node: Option<gtk4::gsk::RenderNode>,
+    highlights: Vec<StrokeKey>,
+    images: Vec<Aabb>,
+}
+
+#[cfg(feature = "ui")]
+impl StrokeStore {
+    pub(crate) fn ink_layers(
+        &self, viewport: Aabb, active: Option<StrokeKey>, dark: bool,
+    ) -> (Vec<StrokeKey>, Vec<StrokeKey>, Vec<Aabb>, Option<gtk4::gsk::RenderNode>) {
+        use gtk4::prelude::*;
+        let mut cache = self.ink_frame.lock().unwrap();
+        if let Some(frame) = cache.as_ref()
+            && active == Some(frame.live) && frame.viewport == viewport
+            && frame.chrono == self.chrono_counter
+        {
+            static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *TRACE.get_or_init(|| std::env::var_os("RNOTE_TRACE_INK").is_some()) {
+                eprintln!("Reused ink frame");
+            }
+            let regular = if frame.regular_live { vec![frame.live] } else { vec![] };
+            return (regular, frame.highlights.clone(), frame.images.clone(), frame.node.clone());
+        }
+        *cache = None;
+        let (mut regular, highlights) = self.stroke_keys_as_rendered_intersecting_bounds_partitioned(viewport);
+        let mut images = Vec::new();
+        if (dark || active.is_some()) && !highlights.is_empty() {
+            for &key in &regular {
+                if let Some(stroke @ (Stroke::BitmapImage(_) | Stroke::VectorImage(_))) =
+                    self.get_stroke_ref(key)
+                {
+                    images.push(stroke.bounds());
+                }
+            }
+        }
+        // Only split off the last item. Keep exact stacking for other layers.
+        if let Some(live) = active && regular.len() >= 32
+            && (regular.last() == Some(&live) || highlights.last() == Some(&live))
+        {
+            let regular_live = regular.last() == Some(&live);
+            if regular_live { regular.pop(); }
+            let group = gtk4::Snapshot::new();
+            for key in regular {
+                self.draw_stroke_key_to_gtk_snapshot(&group, key);
+            }
+            let node = group.to_node();
+            *cache = Some(InkFrame {
+                live, regular_live, viewport, chrono: self.chrono_counter, node: node.clone(),
+                highlights: highlights.clone(), images: images.clone(),
+            });
+            return (if regular_live { vec![live] } else { vec![] }, highlights, images, node);
+        }
+        (regular, highlights, images, None)
     }
 }

@@ -118,3 +118,21 @@ try {
 } finally {
     if (!$app.HasExited) { Stop-Process -Id $app.Id }
 }
+
+$env:RNOTE_TRACE_INK='1'
+$log=Join-Path $pwd 'brush-dense.txt'
+$app=Start-Process $Executable -ArgumentList (Resolve-Path Dense.rnote).Path -RedirectStandardError $log -PassThru
+try {
+    Start-Sleep -Seconds 10
+    $app.Refresh()
+    $rect=[HighlightUI]::Place($app.MainWindowHandle)
+    Start-Sleep -Seconds 3
+    [HighlightUI]::Draw(($rect.Left+300),($rect.Top+455),360)
+    Capture-Brush 'dense'
+    $hits=@(Select-String -Path $log -Pattern 'Reused ink frame').Count
+    Write-Output "Dense page reused completed ink on $hits frames"
+    if ($app.HasExited -or $hits -lt 1) { throw 'Dense drawing cache was not exercised' }
+} finally {
+    if (!$app.HasExited) { Stop-Process -Id $app.Id }
+    Get-Content $log | Select-Object -Last 4
+}

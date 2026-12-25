@@ -148,19 +148,17 @@ impl StrokeStore {
         });
     }
 
-    /// Calculate the height needed to fit all strokes.
+    // Geometry changes already maintain the spatial index. Page sizing does
+    // not need stacking order or a second traversal of every pen path.
+    pub(crate) fn content_bounds(&self) -> Option<Aabb> {
+        self.key_tree.indexed_bounds()
+            .filter(|(key, _)| !self.trashed(*key).unwrap_or(false))
+            .map(|(_, bounds)| bounds)
+            .reduce(|a, b| a.merged(&b))
+    }
+
     pub(crate) fn calc_height(&self) -> f64 {
-        let strokes_iter = self
-            .stroke_keys_unordered()
-            .into_iter()
-            .filter_map(|key| self.stroke_components.get(key));
-
-        let strokes_min_y = strokes_iter
-            .clone()
-            .fold(0.0, |acc, stroke| stroke.bounds().mins[1].min(acc));
-        let strokes_max_y = strokes_iter.fold(0.0, |acc, stroke| stroke.bounds().maxs[1].max(acc));
-
-        strokes_max_y - strokes_min_y
+        self.content_bounds().map_or(0.0, |b| b.maxs.y.max(0.0) - b.mins.y.min(0.0))
     }
 
     /// Calculate the width needed to fit all strokes.

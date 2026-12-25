@@ -11,19 +11,19 @@ type KeyTreeObject = GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, Stroke
 /// A Rtree with [StrokeKey]'s as associated data.
 ///
 /// Used for faster spatial queries.
-pub(super) struct KeyTree(rstar::RTree<KeyTreeObject, rstar::DefaultParams>);
+pub(super) struct KeyTree(rstar::RTree<KeyTreeObject, rstar::DefaultParams>, slotmap::SecondaryMap<StrokeKey, Aabb>);
 
 impl KeyTree {
     /// Insert a new tree object with the given [StrokeKey] and bounds.
     pub(crate) fn insert_with_key(&mut self, key: StrokeKey, bounds: Aabb) {
+        self.1.insert(key, bounds);
         self.0.insert(new_keytree_object(key, bounds));
     }
 
     /// Removes the [KeyTreeObject] for the given key.
     pub(crate) fn remove_with_key(&mut self, key: StrokeKey) -> Option<KeyTreeObject> {
-        let object_to_remove = self.0.iter().find(|&object| object.data == key)?.to_owned();
-
-        self.0.remove(&object_to_remove)
+        let bounds = self.1.remove(key)?;
+        self.0.remove(&new_keytree_object(key, bounds))
     }
 
     /// Update the Tree with new bounds for the given key.
@@ -56,6 +56,10 @@ impl KeyTree {
             .collect()
     }
 
+    pub(super) fn indexed_bounds(&self) -> impl Iterator<Item = (StrokeKey, Aabb)> + '_ {
+        self.1.iter().map(|(key, bounds)| (key, *bounds))
+    }
+
     /// Get containing bounds for the supplied keys.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (StrokeKey, Aabb)> {
         self.0.iter().map(|geom| {
@@ -74,6 +78,8 @@ impl KeyTree {
 
     /// Rebuild the entire rtree from the given Vec of (key, bounds).
     pub(crate) fn rebuild_from_vec(&mut self, strokes: Vec<(StrokeKey, Aabb)>) {
+        self.1 = slotmap::SecondaryMap::new();
+        for &(key, bounds) in &strokes { self.1.insert(key, bounds); }
         let objects = strokes
             .into_iter()
             .map(|(key, bounds)| new_keytree_object(key, bounds))

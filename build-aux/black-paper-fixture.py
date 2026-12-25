@@ -32,3 +32,20 @@ for idx,(rgb,alpha,layer_name) in enumerate([
     layer["value"].update(layer=layer_name,t=100+idx)
     snap["chrono_components"].append(layer)
 Path("BlackPaper.rnote").write_bytes(gzip.compress(json.dumps(note).encode()))
+
+# Many distinct short strokes. Leave the bottom clear for a live pen pass.
+snap["document"]["config"]["background"]["color"] = dict(r=1,g=1,b=1,a=1)
+snap["stroke_components"] = [strokes[0]]
+snap["chrono_components"] = [layers[0]]
+for i in range(1200):
+    item = copy.deepcopy(strokes[ink])
+    brush = item["value"]["brushstroke"]
+    brush["style"]["smooth"].update(stroke_width=2,stroke_color=dict(r=0,g=0,b=1,a=1))
+    x,y=25+(i%40)*15,30+(i//40)*10
+    brush["path"]=dict(start=pt(x,y),segments=[dict(lineto=dict(end=pt(x+8,y+5)))])
+    layer=copy.deepcopy(layers[ink])
+    layer["value"].update(layer={"user_layer":0},t=i+1)
+    snap["stroke_components"].append(item)
+    snap["chrono_components"].append(layer)
+snap["chrono_counter"]=1200
+Path("Dense.rnote").write_bytes(gzip.compress(json.dumps(note).encode()))
