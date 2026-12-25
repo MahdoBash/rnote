@@ -133,9 +133,12 @@ try {
     $ink=0
     $old=0
     for($x=325;$x -lt 625;$x++) {
+        # The fixture is at 70% zoom. A thin black line is antialiased
+        # across two rows. Count continuous neutral ink, excluding blue
+        # background strokes and light grid lines.
         for($y=450;$y -le 460;$y++) {
             $p=$bm.GetPixel($x,$y)
-            if ($p.R -lt 150 -and $p.G -lt 150 -and $p.B -lt 150) {$ink++}
+            if ($p.R -lt 210 -and $p.R -eq $p.G -and $p.G -eq $p.B) {$ink++}
         }
         for($y=130;$y -lt 390;$y+=2) {
             $p=$bm.GetPixel($x,$y)
@@ -144,7 +147,7 @@ try {
     }
     $bm.Dispose()
     Write-Output "Dense page retained $old blue pixels and added $ink pen pixels"
-    if ($old -lt 100 -or $ink -lt 40) { throw 'Missing old or new strokes' }
+    if ($old -lt 100 -or $ink -lt 250) { throw 'Missing old or new strokes' }
     $hits=@(Select-String -Path $log -Pattern 'Reused ink frame').Count
     Write-Output "Dense page reused completed ink on $hits frames"
     if ($app.HasExited -or $hits -lt 1) { throw 'Dense drawing cache was not exercised' }
