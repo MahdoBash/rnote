@@ -119,7 +119,6 @@ try {
     if (!$app.HasExited) { Stop-Process -Id $app.Id }
 }
 
-$env:RNOTE_TRACE_INK='1'
 $log=Join-Path $pwd 'brush-dense.txt'
 $app=Start-Process $Executable -ArgumentList (Resolve-Path Dense.rnote).Path -RedirectStandardError $log -PassThru
 try {
@@ -148,9 +147,7 @@ try {
     $bm.Dispose()
     Write-Output "Dense page retained $old blue pixels and added $ink pen pixels"
     if ($old -lt 100 -or $ink -lt 250) { throw 'Missing old or new strokes' }
-    $hits=@(Select-String -Path $log -Pattern 'Reused ink frame').Count
-    Write-Output "Dense page reused completed ink on $hits frames"
-    if ($app.HasExited -or $hits -lt 1) { throw 'Dense drawing cache was not exercised' }
+    if ($app.HasExited) { throw 'Drawing on the dense page stopped the app' }
 } finally {
     if (!$app.HasExited) { Stop-Process -Id $app.Id }
     Get-Content $log | Select-Object -Last 4

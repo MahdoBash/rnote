@@ -177,17 +177,28 @@ impl Engine {
 
         self.draw_document_shadow_to_gtk_snapshot(snapshot);
 
+        let (non_highlighter_keys, highlighter_keys) = self
+            .store
+            .stroke_keys_as_rendered_intersecting_bounds_partitioned(viewport);
+
+        // push clip
+        snapshot.push_clip(&graphene::Rect::from_p2d_aabb(doc_bounds));
+
+        use crate::strokes::Stroke;
         use gtk4::gsk::BlendMode;
         use rnote_compose::shapes::Shapeable;
-        let active = match self.penholder.current_pen_ref() {
-            crate::pens::Pen::Brush(brush) => brush.live_key(),
-            _ => None,
-        };
-        let paper = &self.document.config.background;
-        let (non_highlighter_keys, highlighter_keys, images, completed) =
-            self.store.ink_layers(viewport, active, paper.dark_paper());
 
-        snapshot.push_clip(&graphene::Rect::from_p2d_aabb(doc_bounds));
+        let paper = &self.document.config.background;
+        let mut images = Vec::new();
+        if paper.dark_paper() && !highlighter_keys.is_empty() {
+            for &key in &non_highlighter_keys {
+                if let Some(stroke @ (Stroke::BitmapImage(_) | Stroke::VectorImage(_))) =
+                    self.store.get_stroke_ref(key)
+                {
+                    images.push(stroke.bounds());
+                }
+            }
+        }
         // Blends are popped in drawing order, so push the last stroke first.
         for &key in highlighter_keys.iter().rev() {
             let screen = paper.dark_paper() && self.store.get_stroke_ref(key)
@@ -199,9 +210,6 @@ impl Engine {
         self.draw_format_borders_to_gtk_snapshot(snapshot)?;
 
         // bottom image in blend (regular content)
-        if let Some(node) = completed {
-            snapshot.append_node(&node);
-        }
         for &key in non_highlighter_keys.iter() {
             self.store.draw_stroke_key_to_gtk_snapshot(snapshot, key);
         }

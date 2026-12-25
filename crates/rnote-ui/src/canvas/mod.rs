@@ -230,6 +230,13 @@ mod imp {
             self.parent_constructed();
             let obj = self.obj();
 
+            obj.connect_realize(|canvas| {
+                if let Some(renderer) = canvas.native().and_then(|native| native.renderer())
+                    && renderer.type_().name() == "GskCairoRenderer"
+                {
+                    rnote_engine::utils::enable_cairo_fallback();
+                }
+            });
             obj.set_hexpand(false);
             obj.set_vexpand(false);
             // keyboard focus needed for typewriter

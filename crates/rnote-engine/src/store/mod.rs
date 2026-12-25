@@ -70,9 +70,6 @@ impl Default for HistoryEntry {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default, rename = "stroke_store")]
 pub struct StrokeStore {
-    #[cfg(feature = "ui")]
-    #[serde(skip)]
-    ink_frame: std::sync::Mutex<Option<render_comp::InkFrame>>,
     // Components
     #[serde(rename = "stroke_components")]
     stroke_components: Arc<SlotMap<StrokeKey, Arc<Stroke>>>,
@@ -108,8 +105,6 @@ impl Default for StrokeStore {
             trash_components: Arc::new(SecondaryMap::new()),
             selection_components: Arc::new(SecondaryMap::new()),
             chrono_components: Arc::new(SecondaryMap::new()),
-            #[cfg(feature = "ui")]
-            ink_frame: Default::default(),
             render_components: SecondaryMap::new(),
 
             // Start off with state in the history
@@ -149,8 +144,6 @@ impl StrokeStore {
 
     /// Rebuild the rtree with the current stored strokes keys and bounds.
     fn rebuild_rtree(&mut self) {
-        #[cfg(feature = "ui")]
-        self.ink_frame.get_mut().unwrap().take();
         let tree_objects = self
             .stroke_components
             .iter()
@@ -326,8 +319,6 @@ impl StrokeStore {
         stroke: Stroke,
         layer: Option<StrokeLayer>,
     ) -> StrokeKey {
-        #[cfg(feature = "ui")]
-        self.ink_frame.get_mut().unwrap().take();
         let bounds = stroke.bounds();
         let layer = layer.unwrap_or_else(|| stroke.extract_default_layer());
 
@@ -351,8 +342,6 @@ impl StrokeStore {
     /// Permanently remove a stroke with the given key from the store.
     #[allow(unused)]
     pub(crate) fn remove_stroke(&mut self, key: StrokeKey) -> Option<Stroke> {
-        #[cfg(feature = "ui")]
-        self.ink_frame.get_mut().unwrap().take();
         Arc::make_mut(&mut self.trash_components).remove(key);
         Arc::make_mut(&mut self.selection_components).remove(key);
         Arc::make_mut(&mut self.chrono_components).remove(key);
@@ -366,8 +355,6 @@ impl StrokeStore {
 
     /// Clears the entire store.
     pub(super) fn clear(&mut self) -> WidgetFlags {
-        #[cfg(feature = "ui")]
-        self.ink_frame.get_mut().unwrap().take();
         Arc::make_mut(&mut self.stroke_components).clear();
         Arc::make_mut(&mut self.trash_components).clear();
         Arc::make_mut(&mut self.selection_components).clear();

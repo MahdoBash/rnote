@@ -505,15 +505,6 @@ impl DrawableOnDoc for Brush {
 }
 
 impl Brush {
-    #[cfg(feature = "ui")]
-    pub(crate) fn live_key(&self) -> Option<StrokeKey> {
-        match &self.state {
-            BrushState::Drawing { current_stroke_key, .. } => Some(*current_stroke_key),
-            BrushState::Idle => None,
-        }
-    }
-
-
     const INPUT_OVERSHOOT: f64 = 30.0;
     // Logical screen pixels, independent of canvas zoom.
     const HOLD_RADIUS: f64 = 6.0;
@@ -696,37 +687,6 @@ mod held_shape_render_tests {
             engine.redo(Instant::now());
             assert!(is_closed_rectangle(&engine,key));
         }
-    }
-
-    #[test]
-    fn indexed_bounds_match_full_scan_on_sparse_and_dense_pages() {
-        let mut engine = crate::Engine::default();
-        let start = Instant::now() - Duration::from_millis(100);
-        let key = draw_rectangle(&mut engine, start);
-        contact(&mut engine, (51.,52.), true, Instant::now());
-        let store = &mut engine.store;
-        let sample = store.get_stroke_ref(key).unwrap().clone();
-        for n in [8, 2000] {
-            for _ in store.stroke_keys_unordered().len()..n {
-                store.insert_stroke(sample.clone(), None);
-            }
-            let start = Instant::now();
-            let full = store.bounds_for_strokes(&store.stroke_keys_as_rendered());
-            let old = start.elapsed();
-            let start = Instant::now();
-            let indexed = store.content_bounds();
-            let new = start.elapsed();
-            eprintln!("Page sizing {n} strokes: full {old:?}, indexed {new:?}");
-            assert_eq!(indexed, full);
-        }
-        for k in store.stroke_keys_unordered() {
-            store.set_trashed(k, true);
-        }
-        assert!(store.content_bounds().is_none());
-        store.set_trashed(key, false);
-        assert_eq!(store.content_bounds(), store.bounds_for_strokes(&[key]));
-        store.remove_stroke(key);
-        assert!(store.content_bounds().is_none());
     }
 
     #[test]

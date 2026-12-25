@@ -283,21 +283,6 @@ impl Image {
         self.assert_valid()?;
 
         let memtexture = self.to_memtexture()?;
-        // Rasterized pen segments have their final dimensions already.
-        // Position them directly in document space so GTK can batch textures
-        // without visiting a matrix node for every segment on each frame.
-        let [xx, yx, xy, yy, dx, dy] = self.rectangle.affine.to_cols_array();
-        if [xx, yx, xy, yy] == [1.0, 0.0, 0.0, 1.0] {
-            let local = self.rectangle.cuboid.local_aabb();
-            let rect = graphene::Rect::new(
-                (local.mins.x + dx) as f32,
-                (local.mins.y + dy) as f32,
-                local.extents().x as f32,
-                local.extents().y as f32,
-            );
-            return Ok(gsk::TextureNode::new(&memtexture, &rect).upcast());
-        }
-
         let texture_node = gsk::TextureNode::new(
             &memtexture,
             &graphene::Rect::from_p2d_aabb(self.rectangle.cuboid.local_aabb()),

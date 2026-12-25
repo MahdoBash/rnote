@@ -69,12 +69,35 @@ pub fn convert_coord_dpi(coord: Vector2, current_dpi: f64, target_dpi: f64) -> V
     (coord / current_dpi) * target_dpi
 }
 
+// Keep the original transform on GPU renderers. Cairo needs a concrete
+// 2D category or it paints the texture's bounding box in pink.
+#[cfg(feature = "ui")]
+thread_local! {
+    static CAIRO_FALLBACK: std::cell::Cell<bool> = std::cell::Cell::new(
+        std::env::var("GSK_RENDERER").is_ok_and(|s| s == "cairo")
+    );
+}
+
+#[cfg(feature = "ui")]
+pub fn enable_cairo_fallback() {
+    CAIRO_FALLBACK.with(|flag| flag.set(true));
+}
+
 #[cfg(feature = "ui")]
 pub fn affine_to_gsk(affine: &DAffine2) -> gtk4::gsk::Transform {
-    // Keep these texture transforms explicitly 2D. A generic matrix can
-    // be classified as 3D and Cairo then paints a pink fallback rectangle.
-    let [xx, yx, xy, yy, dx, dy] = affine.to_cols_array().map(|v| v as f32);
-    gtk4::gsk::Transform::new().matrix_2d(xx, yx, xy, yy, dx, dy)
+    if CAIRO_FALLBACK.with(|flag| flag.get()) {
+        let [xx, yx, xy, yy, dx, dy] = affine.to_cols_array().map(|v| v as f32);
+        return gtk4::gsk::Transform::new().matrix_2d(xx, yx, xy, yy, dx, dy);
+    }
+    let array = affine.to_cols_array_2d();
+    gtk4::gsk::Transform::new().matrix(&gtk4::graphene::Matrix::from_2d(
+        array[0][0],
+        array[0][1],
+        array[1][0],
+        array[1][1],
+        array[2][0],
+        array[2][1],
+    ))
 }
 
 /// Convert an [Aabb] to [`geo::Polygon<f64>`]
